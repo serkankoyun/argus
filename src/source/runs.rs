@@ -188,6 +188,8 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
                     let v = v.trim().to_string();
                     match k.trim() {
                         "stage" => f.stage = v,
+                        // A second opinion never stands in for the stage's own file.
+                        "advisory" if v.eq_ignore_ascii_case("true") => return None,
                         "status" => f.status = v.to_ascii_lowercase(),
                         "decision" | "karar" | "verdict" => {
                             f.decision = decision_in(&v).unwrap_or_default()
@@ -376,7 +378,8 @@ fn build_run(d: RunDir, snap: &Snapshot, host: &str) -> Run {
         let files: Vec<&StageFile> = d.files.iter().filter(|f| f.stage == key).collect();
         let workers: Vec<&Agent> = agents
             .iter()
-            .filter(|a| !is_lead(a) && agent_stage(a, &d.planned) == Some(key))
+            // Advisory reviewers (a second opinion) do not work the stage.
+            .filter(|a| !is_lead(a) && !a.advisory && agent_stage(a, &d.planned) == Some(key))
             .copied()
             .collect();
         let mut st = RunStage {
@@ -677,6 +680,52 @@ mod tests {
         // The developer finished at 200; the tester (started 100) is held since then.
         assert_eq!(st("test").since, 200);
         assert!(r.active());
+    }
+
+    /// AK-17: an advisory second opinion (its `ikinci-goz-qa-*.md` file and
+    /// its external agent) never changes the run's QA decision or status.
+    #[test]
+    fn advisory_second_opinion_leaves_qa_alone() {
+        let advisory = "---\nrun: R-20261128-1205-coklu-saglayici\nstage: ikinci-goz-qa-openai\nstatus: done\nadvisory: true\n---\n\n**Karar: RET**\n";
+        assert!(parse_stage_file("ikinci-goz-qa-openai.md", advisory, 5).is_none());
+        // Even if its stage line or name looked like QA.
+        let looks_qa = advisory.replace("stage: ikinci-goz-qa-openai", "stage: qa");
+        assert!(parse_stage_file("qa-ikinci-goz-openai.md", &looks_qa, 5).is_none());
+        let qa = parse_stage_file(
+            "qa.md",
+            "---\nstage: qa\nstatus: done\n---\n\n**Karar: KABUL**\n",
+            4,
+        )
+        .unwrap();
+        let d = RunDir {
+            id: "R-20261128-1205-coklu-saglayici".into(),
+            files: vec![qa],
+            modified: 900,
+            ..RunDir::default()
+        };
+        let reviewer = |state| Agent {
+            id: "ext-0001".into(),
+            name: "qa-ikinci-goz-openai".into(),
+            agent_type: "orchestra-qa-reviewer".into(),
+            run: "R-20261128-1205-coklu-saglayici".into(),
+            advisory: true,
+            state,
+            started: 950,
+            last_activity: 990,
+            ..Agent::default()
+        };
+        for state in [AgentState::Working, AgentState::Done, AgentState::Stalled] {
+            let snap = Snapshot {
+                agents: vec![reviewer(state)],
+                ..Snapshot::default()
+            };
+            let runs = build_runs(vec![d.clone()], &snap, "box", 1000);
+            let st = runs[0].stages.iter().find(|s| s.key == "qa").unwrap();
+            assert_eq!(st.status, StageStatus::Done, "{state:?}");
+            assert_eq!(st.decision, "KABUL");
+            assert!(st.owners.is_empty(), "{:?}", st.owners);
+            assert_eq!(st.rounds, 0);
+        }
     }
 
     #[test]
