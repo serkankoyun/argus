@@ -139,6 +139,10 @@ pub struct Agent {
     /// Agent type it was started as (`subagent_type`, e.g. `orchestra-developer`).
     #[serde(default)]
     pub agent_type: String,
+    /// Gives a second opinion only (an external advisory reviewer): it is shown
+    /// but never counts as the worker or decision of a run stage.
+    #[serde(default)]
+    pub advisory: bool,
 }
 
 impl Agent {

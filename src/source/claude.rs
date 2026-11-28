@@ -192,6 +192,9 @@ impl Source for ClaudeSource {
         apply_requests(&mut snap, &hook::pending(&self.root));
         self.events.poll();
         self.events.apply(&mut snap, now);
+        // Agents of other providers exist only in the event log; their states
+        // come from it directly, so they join after the transcript corrections.
+        self.events.external.add_to(&mut snap, &host.name, now);
         name_from_task(&mut snap);
         if let Some(rules) = super::groups::Rules::load(&self.root) {
             rules.apply(&mut snap);
