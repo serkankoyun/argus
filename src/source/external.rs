@@ -670,16 +670,15 @@ mod edge_tests {
 
     /// Very large token totals must not panic the TUI. `Usage::billed` adds
     /// plain u64 values, so input + output overflows (debug build panics).
-    /// DEFECT (src/model.rs:70): see test.md. Ignored so CI stays green.
+    /// Fixed: `Usage` arithmetic saturates (test-b.md B-1).
     #[test]
-    #[ignore = "defect: Usage::billed overflows on u64::MAX totals (src/model.rs:70)"]
     fn huge_token_totals_do_not_panic() {
         let log = log_of(&[
             r#"{"ts":1,"event":"SessionEnd","sid":"h1","provider":"openai","status":"ok","tokIn":18446744073709551615,"tokOut":18446744073709551615}"#,
         ]);
         let a = &list(&log, 2)[0];
-        let _ = a.tokens();
-        let _ = a.usage.cache_hit_pct();
+        assert_eq!(a.tokens(), u64::MAX);
+        assert_eq!(a.usage.cache_hit_pct(), 0);
     }
 
     /// Large but sane totals are shown exactly.

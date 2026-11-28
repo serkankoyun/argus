@@ -62,6 +62,12 @@ the events alone:
 | `tokIn`, `tokOut`, `tokCached`, `tokReasoning` | Token totals (the latest value counts). `tokIn` includes cached prompt tokens, `tokOut` includes reasoning tokens; `tokReasoning` is informational |
 | `costUsd` | Cost computed by the writer. Argus shows it as is and never estimates a cost for an external session |
 
+Use a new `sid` for every session (agent-orchestra writes one `ext-<uuid>` per run). A
+session is final once its `SessionEnd` is read: a later `SessionStart` with the same `sid`
+updates its name and counts but does not reopen it.
+
+Token totals saturate at the largest 64-bit number, so a corrupt line never crashes Argus.
+
 States: `SessionStart`, `PreToolUse`, `PostToolUse` → working; `Stop` → idle; `SessionEnd`
 → finished (a `status` other than `ok`, such as `timeout` or `provider-error`, counts as an
 error and is shown as its activity). No `SessionEnd` and no event for `timeoutS` + 120
