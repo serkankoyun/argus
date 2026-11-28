@@ -93,7 +93,6 @@ pub struct Event {
     pub tok_in: Option<u64>,
     pub tok_out: Option<u64>,
     pub tok_cached: Option<u64>,
-    pub tok_reasoning: Option<u64>,
     /// Cost in USD computed by the writer from its own price table.
     pub cost_usd: Option<f64>,
     /// Time limit of the session in seconds, when the writer reports it.
@@ -153,7 +152,6 @@ pub fn parse(line: &str) -> Option<Event> {
         tok_in: count(&v, "tokIn"),
         tok_out: count(&v, "tokOut"),
         tok_cached: count(&v, "tokCached"),
-        tok_reasoning: count(&v, "tokReasoning"),
         cost_usd: v
             .get("costUsd")
             .and_then(Value::as_f64)

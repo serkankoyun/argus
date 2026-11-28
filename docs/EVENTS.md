@@ -57,16 +57,17 @@ the events alone:
 | `run`, `stage` | Orchestrator run id and the stage file it writes |
 | `advisory` | `true`: a second opinion. Shown, but it never works or decides a run stage |
 | `project`, `branch`, `cwd` | Project name, git branch, working folder (`~` is expanded) |
-| `timeoutS` | Time limit of the session in seconds (default 1800) |
+| `timeoutS` | Time limit of the session in seconds (default 1800, at most 86400) |
 | `exit` | Process exit code on `SessionEnd` |
-| `tokIn`, `tokOut`, `tokCached`, `tokReasoning` | Token totals (the latest value counts). `tokIn` includes cached prompt tokens, `tokOut` includes reasoning tokens; `tokReasoning` is informational |
+| `tokIn`, `tokOut`, `tokCached` | Token totals (the latest value counts). `tokIn` includes cached prompt tokens, `tokOut` includes reasoning tokens. Other token fields (`tokReasoning`) are ignored |
 | `costUsd` | Cost computed by the writer. Argus shows it as is and never estimates a cost for an external session |
 
 Use a new `sid` for every session (agent-orchestra writes one `ext-<uuid>` per run). A
 session is final once its `SessionEnd` is read: a later `SessionStart` with the same `sid`
 updates its name and counts but does not reopen it.
 
-Token totals saturate at the largest 64-bit number, so a corrupt line never crashes Argus.
+Token totals and sums saturate at the largest 64-bit number and `timeoutS` is capped at a
+day, so a corrupt line never crashes Argus or wraps to a wrong number.
 
 States: `SessionStart`, `PreToolUse`, `PostToolUse` → working; `Stop` → idle; `SessionEnd`
 → finished (a `status` other than `ok`, such as `timeout` or `provider-error`, counts as an

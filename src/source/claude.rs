@@ -1693,7 +1693,12 @@ pub fn update_metrics(
     s: &Snapshot,
     now: Millis,
 ) {
-    let tokens: u64 = s.agents.iter().map(|a| a.tokens()).sum();
+    // Saturating: external agents report totals from files other tools write.
+    let tokens: u64 = s
+        .agents
+        .iter()
+        .map(|a| a.tokens())
+        .fold(0, u64::saturating_add);
     let cost = s.total_cost();
     let (tps, cph) = match *last {
         Some((t0, tok0, cost0)) if now > t0 => {
@@ -1736,6 +1741,26 @@ pub fn update_metrics(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// An external agent reporting u64::MAX tokens next to another agent
+    /// must not overflow the fleet total (QA Q-1).
+    #[test]
+    fn metrics_token_sum_saturates() {
+        let mut snap = Snapshot::default();
+        for (id, input) in [("a", u64::MAX), ("b", 1)] {
+            snap.agents.push(Agent {
+                id: id.into(),
+                usage: crate::model::Usage {
+                    input,
+                    ..Default::default()
+                },
+                ..Agent::default()
+            });
+        }
+        let (mut m, mut last) = (Metrics::default(), None);
+        update_metrics(&mut m, &mut last, &snap, 1_000);
+        assert_eq!(last.map(|l| l.1), Some(u64::MAX));
+    }
 
     fn ts(sec: i64) -> String {
         chrono::DateTime::from_timestamp(1_800_000_000 + sec, 0)
