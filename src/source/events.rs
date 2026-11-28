@@ -74,6 +74,29 @@ pub struct Event {
     pub run: String,
     /// On a spawn event: the type the subagent was started as.
     pub agent_type: String,
+    /// Model provider of a session that does not run in Claude Code
+    /// (`openai`, `google`, ...). Empty for Claude Code sessions.
+    pub provider: String,
+    /// Model id the session runs on, when the writer reports it.
+    pub model: String,
+    /// Orchestrator stage the session works in (e.g. `ikinci-goz-qa-openai`).
+    pub stage: String,
+    /// The session only advises (a second opinion); it never decides a stage.
+    pub advisory: bool,
+    /// Project (folder) name, git branch and working folder of the session.
+    pub project: String,
+    pub branch: String,
+    pub cwd: String,
+    /// Process exit code reported on `SessionEnd`.
+    pub exit: Option<i64>,
+    /// Token totals reported by the writer (usually on `SessionEnd`).
+    pub tok_in: Option<u64>,
+    pub tok_out: Option<u64>,
+    pub tok_cached: Option<u64>,
+    /// Cost in USD computed by the writer from its own price table.
+    pub cost_usd: Option<f64>,
+    /// Time limit of the session in seconds, when the writer reports it.
+    pub timeout_s: Option<i64>,
 }
 
 /// Permission modes in which Claude Code never shows a permission prompt.
@@ -118,7 +141,28 @@ pub fn parse(line: &str) -> Option<Event> {
         task: text(&v, &["task"]),
         run: text(&v, &["run", "runId", "run_id"]),
         agent_type: text(&v, &["subagentType", "subagent_type", "agentType"]),
+        provider: text(&v, &["provider"]),
+        model: text(&v, &["model"]),
+        stage: text(&v, &["stage"]),
+        advisory: v.get("advisory").and_then(Value::as_bool).unwrap_or(false),
+        project: text(&v, &["project"]),
+        branch: text(&v, &["branch", "gitBranch"]),
+        cwd: text(&v, &["cwd"]),
+        exit: v.get("exit").and_then(Value::as_i64),
+        tok_in: count(&v, "tokIn"),
+        tok_out: count(&v, "tokOut"),
+        tok_cached: count(&v, "tokCached"),
+        cost_usd: v
+            .get("costUsd")
+            .and_then(Value::as_f64)
+            .filter(|c| c.is_finite() && *c >= 0.0),
+        timeout_s: v.get("timeoutS").and_then(Value::as_i64).filter(|t| *t > 0),
     })
+}
+
+/// A non-negative whole number field; anything else counts as missing.
+fn count(v: &Value, key: &str) -> Option<u64> {
+    v.get(key).and_then(Value::as_u64)
 }
 
 /// What the events say about one session.
@@ -192,6 +236,8 @@ pub struct EventLog {
     pub spawners: HashMap<String, String>,
     /// Spawned agent id -> (run, agent type) from its spawn event.
     pub runs: HashMap<String, (String, String)>,
+    /// Sessions of other providers, known only from events.
+    pub external: super::external::External,
 }
 
 impl EventLog {
@@ -205,6 +251,9 @@ impl EventLog {
     /// Session events go to the session; events carrying `agentId` come from a
     /// subagent of that session and go to `<sid>/<agentId>`, the subagent's id.
     pub fn record(&mut self, e: &Event) {
+        if e.spawned.is_empty() {
+            self.external.record(e);
+        }
         // Names and teams: a spawn event describes the subagent it started,
         // any other event the agent that wrote it.
         let who = if !e.spawned.is_empty() {

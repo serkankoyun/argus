@@ -7,6 +7,9 @@ pub mod actions;
 pub mod claude;
 pub mod demo;
 pub mod events;
+pub mod external;
+#[cfg(test)]
+mod external_tests;
 pub mod groups;
 pub mod hook;
 pub mod multi;

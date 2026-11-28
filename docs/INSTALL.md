@@ -216,7 +216,9 @@ This adds two kinds of hooks to `~/.claude/settings.json` (a backup is written t
   end, every finished turn and every "waiting for your input". Without them Argus guesses
   from transcripts, which stay silent during long commands, so a long `Bash` run can look
   like a pending approval. The events are small lines in `~/.claude/argus/events/`, kept 3
-  days. Other tools can write the same format: see [EVENTS.md](EVENTS.md).
+  days. Other tools can write the same format: see [EVENTS.md](EVENTS.md). Agents of other
+  providers (Codex CLI, Gemini CLI) reported there with a `provider` field appear as agents
+  too, without a transcript.
 - **Approvals** (`argus hook`, a `PermissionRequest` hook), described below.
 
 When an agent needs permission, Argus shows it in the header, the Room view and the Channel

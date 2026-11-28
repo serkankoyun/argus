@@ -1,0 +1,11 @@
+{"v":1,"ts":"2026-11-28T10:00:00.000Z","event":"SessionStart","sid":"ext-0001","provider":"openai","model":"gpt-x-codex","agentType":"orchestra-qa-reviewer","agentName":"qa-ikinci-goz-openai","run":"R-20261128-1205-coklu-saglayici","stage":"ikinci-goz-qa-openai","advisory":true,"project":"argus","branch":"feat/external-agents","cwd":"~/work/argus","mode":"dontAsk","status":"startup","timeoutS":600}
+{"v":1,"ts":"2026-11-28T10:00:05.000Z","event":"PreToolUse","sid":"ext-0001","provider":"openai","tool":"shell","status":"start"}
+{"v":1,"ts":"2026-11-28T10:00:06.000Z","event":"PostToolUse","sid":"ext-0001","provider":"openai","tool":"shell","status":"ok","durMs":812}
+{"v":1,"ts":"2026-11-28T10:00:07.000Z","event":"PreToolUse","sid":"ext-0001","provider":"openai","tool":"read_file","status":"start"}
+{"v":1,"ts":"2026-11-28T10:00:08.000Z","event":"PostToolUse","sid":"ext-0001","provider":"openai","tool":"read_file","status":"ok","durMs":40}
+not json at all
+{"v":1,"ts":"2026-11-28T10:00:09.000Z","event":"PostToolUse","sid":"ext-0001",
+{"v":1,"ts":"2026-11-28T10:01:00.000Z","event":"ProviderDenied","provider":"google","project":"Claimer","reason":"repo-policy","rule":"protected:claimer","piiKinds":["posix-home"],"run":"R-20261128-1205-coklu-saglayici"}
+{"v":1,"ts":"2026-11-28T10:01:30.000Z","event":"PreToolUse","sid":"claude-0001","tool":"Bash"}
+{"v":1,"ts":"2026-11-28T10:02:00.000Z","event":"Stop","sid":"ext-0001","status":"stop"}
+{"v":1,"ts":"2026-11-28T10:02:01.000Z","event":"SessionEnd","sid":"ext-0001","provider":"openai","model":"gpt-x-codex","status":"ok","exit":0,"durMs":121000,"tokIn":12000,"tokOut":3000,"tokCached":2000,"tokReasoning":1000,"costUsd":0.42}

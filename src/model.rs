@@ -57,23 +57,32 @@ pub struct Usage {
     pub cache_write: u64,
 }
 
+// Totals come from files other tools write (event logs, remote frames), so
+// arithmetic saturates: a corrupt or hostile line must never panic the TUI or
+// wrap around to a wrong number.
 impl Usage {
     pub fn add(&mut self, other: &Usage) {
-        self.input += other.input;
-        self.output += other.output;
-        self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
+        self.input = self.input.saturating_add(other.input);
+        self.output = self.output.saturating_add(other.output);
+        self.cache_read = self.cache_read.saturating_add(other.cache_read);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
     }
 
     /// Tokens that count towards throughput (everything except cache reads).
     pub fn billed(&self) -> u64 {
-        self.input + self.output + self.cache_write
+        self.input
+            .saturating_add(self.output)
+            .saturating_add(self.cache_write)
     }
 
     /// Share of prompt tokens served from cache, 0–100.
     pub fn cache_hit_pct(&self) -> u8 {
-        let prompt = self.input + self.cache_read + self.cache_write;
-        (self.cache_read * 100).checked_div(prompt).unwrap_or(0) as u8
+        // u128 holds the sum of three u64 values and the read share times 100.
+        let prompt = self.input as u128 + self.cache_read as u128 + self.cache_write as u128;
+        ((self.cache_read as u128 * 100)
+            .checked_div(prompt)
+            .unwrap_or(0))
+        .min(100) as u8
     }
 }
 
@@ -139,6 +148,10 @@ pub struct Agent {
     /// Agent type it was started as (`subagent_type`, e.g. `orchestra-developer`).
     #[serde(default)]
     pub agent_type: String,
+    /// Gives a second opinion only (an external advisory reviewer): it is shown
+    /// but never counts as the worker or decision of a run stage.
+    #[serde(default)]
+    pub advisory: bool,
 }
 
 impl Agent {
@@ -766,6 +779,27 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_arithmetic_saturates() {
+        let max = u64::MAX;
+        let mut u = Usage {
+            input: max,
+            output: max,
+            cache_read: max,
+            cache_write: max,
+        };
+        assert_eq!(u.billed(), max);
+        assert_eq!(u.cache_hit_pct(), 33);
+        u.add(&u.clone());
+        assert_eq!(u.input, max);
+        let only_cache = Usage {
+            cache_read: max,
+            ..Usage::default()
+        };
+        assert_eq!(only_cache.cache_hit_pct(), 100);
+        assert_eq!(Usage::default().cache_hit_pct(), 0);
+    }
 
     fn agent(id: &str, parent: Option<&str>) -> Agent {
         Agent {
