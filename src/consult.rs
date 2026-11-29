@@ -42,14 +42,24 @@ pub struct Classified {
 /// Classifies `command` (see the module docs).
 pub fn classify(command: &str) -> Classified {
     let lower = command.to_ascii_lowercase();
-    let loose = loose_tokens(&lower);
+    // The shell joins `a''uto`, `--mo\de` and `-"p"`: look at the text both
+    // as written and with quotes and escapes removed.
+    let joined: String = lower
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\' | '`'))
+        .collect();
+    let (loose, loose_joined) = (loose_tokens(&lower), loose_tokens(&joined));
     let print = loose
         .iter()
+        .chain(&loose_joined)
         .any(|t| matches!(*t, "-p" | "--print" | "--prompt"));
-    if !(print && mentions_agy(&lower)) {
+    if !(print && (mentions_agy(&lower) || mentions_agy(&joined))) {
         return Classified::default();
     }
     let mut marks = risky_flags(&loose);
+    for m in risky_flags(&loose_joined) {
+        add(&mut marks, m);
+    }
 
     // A trailing `2>&1` is harmless; anything else is lexed.
     let trimmed = command.trim_end();
@@ -168,11 +178,11 @@ pub fn short_text(s: &str, n: usize) -> String {
 // ---------------------------------------------------------------------------
 // Recognition
 
-/// The word `agy` (`agy.exe`, `/x/agy`, `$AGY`, `$(which agy)`), not `magy`
-/// or `agy.sh`. `lower` is lowercase.
+/// The word `agy` (`agy.exe`, `/x/agy`, `$AGY`, `$AGY_BIN`, `$(which agy)`),
+/// not `magy` or `agy.sh`. `lower` is lowercase.
 fn mentions_agy(lower: &str) -> bool {
     let b = lower.as_bytes();
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let word = |c: u8| c.is_ascii_alphanumeric();
     lower.match_indices("agy").any(|(i, _)| {
         if i > 0 && word(b[i - 1]) {
             return false;
@@ -226,7 +236,9 @@ fn risky_flags(loose: &[&str]) -> Vec<&'static str> {
 /// ANSI-C quotes and escapes around quotes or operators.
 fn has_unclear_text(s: &str) -> bool {
     const MARKS: [&str; 8] = ["`", "$(", "<<", "<(", ">(", "$'", "@'", "@\""];
-    if MARKS.iter().any(|m| s.contains(m)) {
+    // PowerShell also quotes with typographic quotes.
+    if MARKS.iter().any(|m| s.contains(m)) || s.contains(['“', '”', '„', '‘', '’', '‚'])
+    {
         return true;
     }
     let b = s.as_bytes();
@@ -447,13 +459,29 @@ fn plain_shape(lex: &Lexed, segs: &[Vec<&str>]) -> bool {
         Some(w) if program(w) != Prog::None => {}
         _ => return false,
     }
-    call[skip + 1..].iter().any(|w| {
+    let args = &call[skip + 1..];
+    // A variable may expand to any flag (`--mode $M`).
+    if args.iter().any(|w| expands(w)) {
+        return false;
+    }
+    args.iter().any(|w| {
         let w = w.to_ascii_lowercase();
         matches!(w.as_str(), "-p" | "--print" | "--prompt")
             || w.starts_with("--print=")
             || w.starts_with("--prompt=")
             || w.starts_with("-p\"")
             || w.starts_with("-p'")
+    })
+}
+
+/// A `$` outside single quotes.
+fn expands(word: &str) -> bool {
+    let mut single = false;
+    word.chars().any(|c| {
+        if c == '\'' {
+            single = !single;
+        }
+        c == '$' && !single
     })
 }
 
@@ -493,6 +521,7 @@ mod tests {
             "agy --mode plan -p --output-format text \"SECRET\"",
             "agy -p\"SECRET\"",
             "agy -p 'it''s SECRET'",
+            "agy -p 'costs $5 SECRET'",
             "agy --prompt=SECRET",
             "~/.local/bin/agy -p x",
             "/home/u/.local/bin/agy -p x",
@@ -530,6 +559,8 @@ mod tests {
             ("agy -p SECRET &", COMPOUND),
             ("agy -p --mode plan \"SECRET\"; ls", "(+ ls)"),
             ("P=\"SECRET\"; agy -p \"$P\"", COMPOUND),
+            ("agy -p x --mode $M", COMPOUND),
+            ("agy -p \"$SECRET\"", COMPOUND),
             ("a; b; c; d; e; f; agy -p x", "(+ a, b, c, d, e, …)"),
             ("\"SECRET\"; agy -p x; ls", "(+ ls, …)"),
         ] {
@@ -546,6 +577,7 @@ mod tests {
             "agy -p \"a `\" ; SECRET `\"\"",
             "agy -p `$(SECRET)",
             "\"$AGY\" -p SECRET",
+            "\"$AGY_BIN\" -p SECRET",
             "$(which agy) -p SECRET",
             "bash -lc 'agy -p SECRET; rm -rf ~'",
             "sh -c \"agy -p 'SECRET'\"",
@@ -553,6 +585,7 @@ mod tests {
             "agy -p \"SECRET \\\" ; rm -rf ~ ; \\\"\"",
             "agy -p \\'; rm -rf ~; echo \\'",
             "agy -p \"SECRET",
+            "agy -p “SECRET” ; rm -rf ~",
             "agy -p SECRET # ; rm",
             "agy -p @'\nSECRET\n'@",
             "cat <(echo SECRET) | agy -p x",
@@ -578,6 +611,12 @@ mod tests {
             ("./agy -p x", "⚠ path"),
             ("/tmp/evil/agy -p x", "⚠ path"),
             ("agy.cmd -p x", "⚠ path"),
+            ("agy -p x --mo\\de auto", "⚠ mode auto"),
+            ("agy -p x --mode a''uto", "⚠ mode auto"),
+            (
+                "agy -p x --dangerously-skip-permis\"sions\"",
+                "⚠ --dangerously-skip-permissions",
+            ),
             ("LD_PRELOAD=/tmp/x.so agy -p x", "⚠ env"),
             ("PATH=/tmp/evil:$PATH agy -p x", "⚠ env"),
             ("X=1 agy -p x", "⚠ env"),
@@ -601,6 +640,7 @@ mod tests {
             "git log | agy -p SECRET",
             "agy -p [prompt]; ls",
             "AGY.EXE --prompt SECRET",
+            "a\"g\"y -\"p\" SECRET",
         ] {
             shown(cmd);
         }

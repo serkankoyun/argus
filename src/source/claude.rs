@@ -2119,6 +2119,47 @@ mod tests {
         let f = super::super::remote::decode_frame(&line, false, true).unwrap();
         let all = serde_json::to_string(&f.snapshot).unwrap();
         assert!(!all.contains(SECRET), "{all}");
+        // A collector that predates the masking sends the raw command.
+        let raw = format!("{tool} {cmd}");
+        let old = Snapshot {
+            agents: vec![Agent {
+                id: "c1".into(),
+                tool: tool.into(),
+                now: format!("[1m05s] {cmd}"),
+                transcript: vec![
+                    (1, "tool".into(), raw.clone()),
+                    (
+                        2,
+                        "error".into(),
+                        format!("{tool} failed: quota for {SECRET}"),
+                    ),
+                ],
+                ..Default::default()
+            }],
+            tools: vec![ToolCall {
+                ts: 1,
+                agent: "c1".into(),
+                tool: tool.into(),
+                target: cmd.to_string(),
+                duration_ms: None,
+                ok: None,
+            }],
+            messages: vec![Message {
+                kind: MsgKind::Perm,
+                label: short(&raw, 40),
+                text: raw,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&super::super::remote::Frame {
+            v: super::super::remote::PROTOCOL,
+            snapshot: old,
+        })
+        .unwrap();
+        let f = super::super::remote::decode_frame(&line, false, true).unwrap();
+        let all = serde_json::to_string(&f.snapshot).unwrap();
+        assert!(!all.contains(SECRET), "{cmd:?}: {all}");
     }
 
     #[test]
