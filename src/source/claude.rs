@@ -707,7 +707,10 @@ impl Session {
                             t.duration_ms = Some(dur);
                             t.ok = Some(!is_err);
                         }
-                        if is_err {
+                        if is_err && p.target == GEMINI_CONSULT {
+                            // Gemini's output may quote the prompt: keep none of it.
+                            self.note(ts, "error", &format!("{} failed", p.name));
+                        } else if is_err {
                             self.note(
                                 ts,
                                 "error",
@@ -820,6 +823,12 @@ fn bash_core(cmd: &str) -> String {
 
 pub fn tool_target(name: &str, input: &Value) -> String {
     let get = |k: &str| input.get(k).and_then(Value::as_str);
+    // A Gemini consult keeps no part of its command: the prompt is private.
+    // Shell setup in front (`cd dir && agy -p ...`) does not hide it.
+    let consult = |c: &str| is_gemini_consult(c) || is_gemini_consult(&bash_core(c));
+    if matches!(name, "Bash" | "PowerShell") && get("command").is_some_and(consult) {
+        return GEMINI_CONSULT.to_string();
+    }
     let path = get("file_path")
         .or_else(|| get("notebook_path"))
         .or_else(|| get("path"));
@@ -908,7 +917,8 @@ pub fn build_snapshot<'a>(
                 )
             }
             // Long commands write nothing until they finish: show how long it runs.
-            Some(p) if now - p.ts >= 60_000 => (
+            // A Gemini consult always shows its time.
+            Some(p) if now - p.ts >= 60_000 || p.target == GEMINI_CONSULT => (
                 p.name.clone(),
                 format!("[{}] {}", elapsed(now - p.ts), p.target),
             ),
@@ -1011,13 +1021,27 @@ pub fn build_snapshot<'a>(
                 request: None,
             });
         }
+        // Gemini consults: a request from the agent to the Gemini node. Only the
+        // timing is known; the prompt and the answer are not kept.
+        for t in s.tools.iter().filter(|t| t.target == GEMINI_CONSULT) {
+            snap.messages.push(Message {
+                ts: t.ts,
+                from: s.id.clone(),
+                to: GEMINI.into(),
+                kind: MsgKind::Msg,
+                label: "Gemini".into(),
+                text: String::new(),
+                answered_at: t.duration_ms.map(|d| t.ts + d),
+                request: None,
+            });
+        }
         let alive = is_alive(&s.cwd, live_cwds);
         if let Some(p) = s.pending.values().max_by_key(|p| p.ts) {
             if alive
                 && !never_asks(s, &sessions)
                 && now - p.ts > 20_000
                 && now - s.last > 20_000
-                && !is_long_running(&p.name)
+                && !is_long_running(p)
             {
                 snap.messages.push(Message {
                     ts: p.ts,
@@ -1112,8 +1136,11 @@ fn elapsed(ms: Millis) -> String {
     }
 }
 
-fn is_long_running(tool: &str) -> bool {
-    matches!(tool, "Task" | "Agent" | "WebFetch" | "WebSearch")
+/// Tool calls that are slow by nature: a silent one is running, not waiting
+/// for an approval. A Gemini consult takes minutes.
+fn is_long_running(p: &Pending) -> bool {
+    matches!(p.name.as_str(), "Task" | "Agent" | "WebFetch" | "WebSearch")
+        || p.target == GEMINI_CONSULT
 }
 
 /// The subagent id that Claude Code puts in a spawn's tool result
@@ -1408,10 +1435,10 @@ fn infer_state(
             return AgentState::Working;
         }
         let waited = now - p.ts;
-        if waited > 10 * 60_000 && !is_long_running(&p.name) {
+        if waited > 10 * 60_000 && !is_long_running(p) {
             return AgentState::Stalled;
         }
-        if waited > 20_000 && age > 20_000 && !is_long_running(&p.name) {
+        if waited > 20_000 && age > 20_000 && !is_long_running(p) {
             return AgentState::Waiting;
         }
         return AgentState::Working;
@@ -1976,6 +2003,115 @@ mod tests {
         let snap = build_snapshot([&lead, &kid].into_iter(), "box", &[], at);
         assert_eq!(snap.agent("s/a7ed0b").unwrap().state, AgentState::Done);
         assert_eq!(snap.agent("s/aaec8b").unwrap().state, AgentState::Done);
+    }
+
+    /// A session that runs a Gemini consult with `prompt` at second 1.
+    fn consulting(prompt: &str) -> Session {
+        let mut s = Session::new("g1".into(), None, "-home-me-shop".into());
+        s.ingest(
+            &json!({"type":"user","cwd":"/home/me/shop","timestamp":ts(0),
+            "message":{"role":"user","content":"Review the plan"}}),
+        );
+        let command =
+            format!("cd /home/me/shop && agy -p \"{prompt}\" --mode plan --output-format text");
+        s.ingest(
+            &json!({"type":"assistant","timestamp":ts(1),"message":{"role":"assistant",
+            "model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":50},
+            "content":[{"type":"tool_use","id":"g","name":"Bash","input":{
+                "command": command, "description": format!("Ask Gemini: {prompt}")}}]}}),
+        );
+        s
+    }
+
+    const SECRET: &str = "PROMPT-SENTINEL-42";
+
+    fn secret_prompt() -> String {
+        format!(
+            "Review {SECRET}; then && also 'quoted' \\\"x\\\"\nsecond line {SECRET} {}",
+            "padding ".repeat(12)
+        )
+    }
+
+    #[test]
+    fn gemini_prompt_is_never_kept() {
+        let prompt = secret_prompt();
+        let cmd = format!("agy -p \"{prompt}\" --mode plan");
+        for tool in ["Bash", "PowerShell"] {
+            // The approval hook writes this target to disk.
+            assert_eq!(tool_target(tool, &json!({"command": cmd})), GEMINI_CONSULT);
+        }
+        let mut s = consulting(&prompt);
+        // A failed consult: its output may quote the prompt.
+        s.ingest(
+            &json!({"type":"user","timestamp":ts(40),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"g","is_error":true,
+             "content":format!("Error: quota for {SECRET}")}]}}),
+        );
+        let live = [PathBuf::from("/home/me/shop")];
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 50_000);
+        let all = serde_json::to_string(&snap).unwrap();
+        assert!(!all.contains(SECRET), "{all}");
+        assert!(!all.contains("padding"), "{all}");
+        let kept = format!("{:?} {:?} {:?}", s.transcript, s.last_tool, s.tools);
+        assert!(!kept.contains(SECRET), "{kept}");
+        assert!(snap.agents[0]
+            .transcript
+            .iter()
+            .any(|t| t.2 == "Bash failed"));
+    }
+
+    #[test]
+    fn gemini_consult_runs_with_its_time_and_no_cost() {
+        let mut s = consulting("Is the plan sound?");
+        let live = [PathBuf::from("/home/me/shop")];
+        // Silent for 30 s in a mode that can ask: a plain command would look
+        // like a pending approval, a consult is still running.
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 31_000);
+        let a = &snap.agents[0];
+        assert_eq!(a.state, AgentState::Working);
+        assert_eq!(a.now, format!("[0m30s] {GEMINI_CONSULT}"));
+        assert!(!snap.messages.iter().any(|m| m.kind == MsgKind::Perm));
+        let m = snap.messages.iter().find(|m| m.to == GEMINI).unwrap();
+        assert_eq!(
+            (m.from.as_str(), m.ts, m.answered_at, m.text.as_str()),
+            ("g1", T0 + 1000, None, "")
+        );
+        // Only Claude's own turn is priced; Gemini adds nothing.
+        let own = pricing::cost(
+            "claude-opus-5-5",
+            &Usage {
+                input: 100,
+                output: 50,
+                ..Usage::default()
+            },
+        );
+        assert_eq!(a.cost_usd, own);
+        assert_eq!(a.usage.billed(), 150);
+
+        s.ingest(
+            &json!({"type":"user","timestamp":ts(91),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"g","content":"Looks sound."}]}}),
+        );
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 92_000);
+        let m = snap.messages.iter().find(|m| m.to == GEMINI).unwrap();
+        assert_eq!(m.answered_at, Some(T0 + 91_000));
+        assert_eq!(snap.agents[0].cost_usd, own);
+    }
+
+    #[test]
+    fn commands_that_only_mention_agy_keep_their_target() {
+        assert_eq!(
+            tool_target("Bash", &json!({"command":"echo agy -p"})),
+            "echo agy -p"
+        );
+        assert_eq!(
+            tool_target("Bash", &json!({"command":"agy --version"})),
+            "agy --version"
+        );
+        assert_eq!(
+            tool_target("Bash", &json!({"command":"cd /w && agy -p \"a; b && c\""})),
+            GEMINI_CONSULT
+        );
     }
 
     #[test]
