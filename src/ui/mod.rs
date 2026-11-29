@@ -625,6 +625,49 @@ mod tests {
         }
     }
 
+    /// An agent consulting Gemini: the label with its time, a Gemini node with
+    /// unknown (`?`) tokens and cost, in both languages and at any size.
+    #[test]
+    fn gemini_consult_is_shown_in_the_graph() {
+        use crate::model::{AgentState, Message, MsgKind, GEMINI, GEMINI_CONSULT};
+        let mut s = DemoSource::new("en").poll();
+        let id = s.agents[0].id.clone();
+        let a = &mut s.agents[0];
+        a.state = AgentState::Working;
+        a.tool = "Bash".into();
+        a.now = format!("[1m05s] {GEMINI_CONSULT}");
+        s.messages.push(Message {
+            ts: s.taken_at - 65_000,
+            from: id,
+            to: GEMINI.into(),
+            kind: MsgKind::Msg,
+            label: "Gemini".into(),
+            ..Message::default()
+        });
+        let mut app = app_with(s);
+        app.view = View::Graph;
+        for grouped in [false, true] {
+            app.group_by_team = grouped;
+            let out = screen(&app, 187, 54);
+            assert!(out.contains("[1m05s] Consulting Gemini"), "{out}");
+            assert!(out.contains("tokens ? · cost ?"), "{out}");
+            assert!(out.contains("1 consult(s) running"), "{out}");
+        }
+        app.view = View::Room;
+        assert!(screen(&app, 187, 54).contains("tokens ? · cost ?"));
+        app.i18n = I18n::new(Some("tr"));
+        app.view = View::Graph;
+        let out = screen(&app, 187, 54);
+        assert!(out.contains("Gemini'ye danışıyor"), "{out}");
+        assert!(out.contains("token ? · maliyet ?"), "{out}");
+        for (w, h) in [(80, 24), (40, 10), (1, 1)] {
+            for v in View::ALL {
+                app.view = v;
+                screen(&app, w, h);
+            }
+        }
+    }
+
     /// Maintainer, Nov 14: after picking a team, views 5, 6, 7 stayed on that
     /// team and one Esc did not bring all teams back.
     #[test]

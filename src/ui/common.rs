@@ -8,7 +8,7 @@ use ratatui::widgets::Block;
 
 use crate::app::App;
 use crate::i18n::I18n;
-use crate::model::{Account, Agent, AgentState, Millis, MsgKind, Series};
+use crate::model::{Account, Agent, AgentState, Millis, MsgKind, Series, GEMINI, GEMINI_CONSULT};
 
 pub const ACCENT: Color = Color::Rgb(88, 166, 255);
 pub const DIM: Color = Color::Rgb(139, 148, 158);
@@ -180,6 +180,8 @@ pub fn sparkline(series: &Series, width: usize) -> String {
 pub fn name(app: &App, id: &str) -> String {
     if id == crate::model::YOU {
         app.i18n.t("you")
+    } else if id == GEMINI {
+        "Gemini".to_string()
     } else {
         let n = app.full.name_of(id);
         if n != id {
@@ -214,7 +216,12 @@ pub fn now_text(app: &App, a: &Agent) -> String {
         AgentState::Working => i.t("now-thinking"),
         AgentState::Waiting if target.starts_with("[bg ") => {
             let cmd = target.split_once("] ").map_or(target, |(_, c)| c);
-            i.t_args("now-background", &[("what", cmd)])
+            let cmd = if cmd == GEMINI_CONSULT {
+                i.t("act-gemini")
+            } else {
+                cmd.to_string()
+            };
+            i.t_args("now-background", &[("what", cmd.as_str())])
         }
         AgentState::Waiting if target.starts_with("[wait ") => {
             let who = target.split_once("] ").map_or(target, |(_, c)| c);
@@ -323,6 +330,9 @@ pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
         Some((m, rest)) => (format!("[{m}] "), rest),
         None => (String::new(), target),
     };
+    if target == GEMINI_CONSULT {
+        return format!("{mark}{}", i.t("act-gemini"));
+    }
     let what = match tool {
         "Bash" => {
             // The command after any "cd ... &&" and environment assignments.
@@ -364,6 +374,31 @@ pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
     format!("{mark}{tool} · {what}")
         .trim_end_matches(" · ")
         .to_string()
+}
+
+/// The Gemini node of the graph views: how many consults run now. Gemini's
+/// tokens and cost are unknown, so they show as `?` and are never estimated.
+pub fn gemini_lines(app: &App) -> Vec<ratatui::text::Line<'static>> {
+    use ratatui::text::Line;
+    let running = app
+        .snapshot
+        .agents
+        .iter()
+        .filter(|a| a.state != AgentState::Done && a.now.ends_with(GEMINI_CONSULT))
+        .count();
+    let c = if running > 0 { CYAN } else { DIM };
+    vec![
+        Line::from(vec![
+            Span::styled("◆ ", Style::new().fg(c)),
+            Span::styled("Gemini", bold().fg(FG)),
+        ]),
+        Line::styled(
+            app.i18n
+                .t_args("gemini-running", &[("n", running.to_string().as_str())]),
+            Style::new().fg(DIM),
+        ),
+        Line::styled(app.i18n.t("gemini-usage"), Style::new().fg(DIM)),
+    ]
 }
 
 #[cfg(test)]
