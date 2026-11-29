@@ -2095,6 +2095,9 @@ mod tests {
         let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 92_000);
         let m = snap.messages.iter().find(|m| m.to == GEMINI).unwrap();
         assert_eq!(m.answered_at, Some(T0 + 91_000));
+        // Finished: the last tool used, without a running time.
+        assert_eq!(snap.agents[0].now, GEMINI_CONSULT);
+        assert!(!snap.agents[0].consulting_gemini());
         assert_eq!(snap.agents[0].cost_usd, own);
     }
 

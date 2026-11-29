@@ -655,6 +655,15 @@ mod tests {
         }
         app.view = View::Room;
         assert!(screen(&app, 187, 54).contains("tokens ? · cost ?"));
+        // A finished consult: no running label, nothing counted.
+        let mut done = app.snapshot.clone();
+        done.agents[0].now = GEMINI_CONSULT.into();
+        let mut finished = app_with(done);
+        finished.view = View::Graph;
+        let out = screen(&finished, 187, 54);
+        assert!(!out.contains("Consulting Gemini"), "{out}");
+        assert!(out.contains("Bash · Gemini"), "{out}");
+        assert!(out.contains("0 consult(s) running"), "{out}");
         app.i18n = I18n::new(Some("tr"));
         app.view = View::Graph;
         let out = screen(&app, 187, 54);

@@ -164,6 +164,14 @@ impl Agent {
         self.now.starts_with("[bg ") || self.now.starts_with("[wait ")
     }
 
+    /// A Gemini consult is in flight. Only a running call carries its time
+    /// (`[0m12s] ` or `[bg 1m] `); a finished one stays as the last tool used.
+    pub fn consulting_gemini(&self) -> bool {
+        self.state != AgentState::Done
+            && self.now.starts_with('[')
+            && self.now.ends_with(GEMINI_CONSULT)
+    }
+
     /// The group an agent belongs to: its Agent Teams team, else its project.
     pub fn team_key(&self) -> String {
         match &self.team {
@@ -857,6 +865,14 @@ mod tests {
             ..Snapshot::default()
         };
         assert_eq!(s.name_of(GEMINI), "Gemini");
+        let mut a = Agent {
+            state: AgentState::Working,
+            now: format!("[0m12s] {GEMINI_CONSULT}"),
+            ..Agent::default()
+        };
+        assert!(a.consulting_gemini());
+        a.now = GEMINI_CONSULT.into(); // finished: only the last tool used
+        assert!(!a.consulting_gemini());
         s.hide_finished();
         assert!(s.messages.is_empty());
     }

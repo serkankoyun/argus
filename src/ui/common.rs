@@ -331,7 +331,12 @@ pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
         None => (String::new(), target),
     };
     if target == GEMINI_CONSULT {
-        return format!("{mark}{}", i.t("act-gemini"));
+        // Only a running consult carries its time; a finished one is history.
+        return if mark.is_empty() {
+            format!("{tool} · Gemini")
+        } else {
+            format!("{mark}{}", i.t("act-gemini"))
+        };
     }
     let what = match tool {
         "Bash" => {
@@ -384,7 +389,7 @@ pub fn gemini_lines(app: &App) -> Vec<ratatui::text::Line<'static>> {
         .snapshot
         .agents
         .iter()
-        .filter(|a| a.state != AgentState::Done && a.now.ends_with(GEMINI_CONSULT))
+        .filter(|a| a.consulting_gemini())
         .count();
     let c = if running > 0 { CYAN } else { DIM };
     vec![
