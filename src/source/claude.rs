@@ -829,7 +829,8 @@ pub fn tool_target(name: &str, input: &Value) -> String {
     if matches!(name, "Bash" | "PowerShell") {
         let c = classify(get("command").unwrap_or(""));
         if c.consult {
-            return short(&c.display, 72);
+            // Bounded by construction; cutting it would drop its marks.
+            return c.display;
         }
     }
     let path = get("file_path")

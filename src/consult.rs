@@ -70,6 +70,7 @@ pub fn classify(command: &str) -> Classified {
     let lex = lex(body);
     let segs = segments(&lex.toks);
 
+    let mut flags = Flags::default();
     let mut agy_seen = false;
     let mut names: Vec<String> = Vec::new();
     let mut unnamed = false;
@@ -83,6 +84,7 @@ pub fn classify(command: &str) -> Classified {
         if seg.iter().any(|w| program(w) == Prog::Path) {
             add(&mut marks, "⚠ path");
         }
+        unknown_flags(seg, &mut flags);
         match seg.get(start) {
             None => {}
             Some(w) if program(w) != Prog::None => {}
@@ -95,10 +97,15 @@ pub fn classify(command: &str) -> Classified {
     }
     let unclear = lex.unclear || !agy_seen || has_unclear_text(command);
     let shape_plain = !unclear && plain_shape(&lex, &segs);
-    let plain = shape_plain && marks.is_empty();
+    let flag_marks = flags.marks();
+    let plain = shape_plain && marks.is_empty() && flag_marks.is_empty();
 
     let mut display = GEMINI_CONSULT.to_string();
-    for m in &marks {
+    for m in marks
+        .iter()
+        .copied()
+        .chain(flag_marks.iter().map(String::as_str))
+    {
         display.push(' ');
         display.push_str(m);
     }
@@ -132,13 +139,18 @@ pub fn classify(command: &str) -> Classified {
 /// marker) from a collector that may predate the masking: the same masking,
 /// applied again on the receiving side. A safe summary passes unchanged.
 pub fn mask_target(target: &str) -> String {
-    if is_consult_target(target) {
-        return target.to_string();
-    }
     let (mark, cmd) = match target.strip_prefix('[').and_then(|t| t.split_once("] ")) {
         Some((m, rest)) => (format!("[{m}] "), rest),
         None => (String::new(), target),
     };
+    if let Some(rest) = cmd.strip_prefix(GEMINI_CONSULT) {
+        return if is_summary(rest) {
+            target.to_string()
+        } else {
+            format!("{mark}{GEMINI_CONSULT} {UNCLEAR}")
+        };
+    }
+    debug_assert!(!is_consult_target(target));
     let c = classify(cmd);
     if c.consult {
         format!("{mark}{}", c.display)
@@ -148,6 +160,48 @@ pub fn mask_target(target: &str) -> String {
     } else {
         target.to_string()
     }
+}
+
+/// What [`classify`] puts after [`GEMINI_CONSULT`]: warning marks, then at
+/// most one `(+ ...)` suffix. Anything else came from somewhere else.
+fn is_summary(mut rest: &str) -> bool {
+    let flag_word = |w: &str| {
+        !w.is_empty() && w.len() <= 34 && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    while let Some(r) = rest.strip_prefix(" ⚠ ") {
+        if let Some(r) = r
+            .strip_prefix("mode auto")
+            .or_else(|| r.strip_prefix("mode accept-edits"))
+        {
+            rest = r;
+            continue;
+        }
+        let end = r.find(' ').unwrap_or(r.len());
+        if !flag_word(&r[..end]) {
+            return false;
+        }
+        rest = &r[end..];
+    }
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(s) = rest.strip_prefix(' ') else {
+        return false;
+    };
+    if s == COMPOUND || s == UNCLEAR {
+        return true;
+    }
+    s.strip_prefix("(+ ")
+        .and_then(|s| s.strip_suffix(')'))
+        .is_some_and(|names| {
+            names.split(", ").all(|n| {
+                n == "…"
+                    || (!n.is_empty()
+                        && n.len() <= 32
+                        && n.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)))
+            })
+        })
 }
 
 /// Like [`mask_target`] for text that starts with the tool name
@@ -230,6 +284,87 @@ fn risky_flags(loose: &[&str]) -> Vec<&'static str> {
         }
     }
     marks
+}
+
+/// Flags outside the plain allow list, by name; values are never kept.
+#[derive(Default)]
+struct Flags {
+    names: Vec<String>,
+    /// A flag whose name cannot be shown (a short flag, odd characters).
+    other: bool,
+}
+
+const MAX_FLAGS: usize = 3;
+
+impl Flags {
+    fn marks(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .names
+            .iter()
+            .take(MAX_FLAGS)
+            .map(|n| format!("⚠ {n}"))
+            .collect();
+        if self.other || self.names.len() > MAX_FLAGS {
+            out.push("⚠ flags".into());
+        }
+        out
+    }
+
+    fn add(&mut self, name: &str) {
+        let ok = name.starts_with("--")
+            && name.len() <= 32
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !ok {
+            self.other = true;
+        } else if !self.names.iter().any(|n| n == name) {
+            self.names.push(name.to_string());
+        }
+    }
+}
+
+/// Checks the arguments after each `agy` in a segment against the flags a
+/// plain consult may carry. Words that do not start with `-` are the prompt.
+fn unknown_flags(seg: &[&str], flags: &mut Flags) {
+    let Some(at) = seg.iter().position(|w| program(w) != Prog::None) else {
+        return;
+    };
+    let mut args = seg[at + 1..].iter();
+    let value = |v: Option<&&str>| v.map(|v| v.replace(['"', '\''], "").to_ascii_lowercase());
+    while let Some(word) = args.next() {
+        let w = word.to_ascii_lowercase();
+        if !w.starts_with('-') {
+            continue;
+        }
+        if w.starts_with("-p\"") || w.starts_with("-p'") {
+            continue;
+        }
+        let (name, inline) = match w.split_once('=') {
+            Some((n, v)) => (n.replace(['"', '\''], ""), Some(v.replace(['"', '\''], ""))),
+            None => (w.replace(['"', '\''], ""), None),
+        };
+        let has_value = |args: &mut std::slice::Iter<&str>| match &inline {
+            Some(v) => Some(v.clone()),
+            None => value(args.next()),
+        };
+        match name.as_str() {
+            "-p" | "--print" | "--prompt" | "--disable-slash-commands" | "--sandbox" => {}
+            // Already marked by `risky_flags`.
+            "--dangerously-skip-permissions" => {}
+            "--model" | "--output-format" | "--print-timeout" | "--effort" => {
+                has_value(&mut args);
+            }
+            "--mode" => match has_value(&mut args).as_deref() {
+                Some("plan" | "auto" | "accept-edits") => {}
+                _ => flags.add("--mode"),
+            },
+            "--input-format" => {
+                if has_value(&mut args).as_deref() != Some("text") {
+                    flags.add("--input-format");
+                }
+            }
+            other => flags.add(other),
+        }
+    }
 }
 
 /// Text the lexer cannot follow: substitutions, heredocs, here-strings,
@@ -559,7 +694,7 @@ mod tests {
             ("agy -p SECRET &", COMPOUND),
             ("agy -p --mode plan \"SECRET\"; ls", "(+ ls)"),
             ("P=\"SECRET\"; agy -p \"$P\"", COMPOUND),
-            ("agy -p x --mode $M", COMPOUND),
+            ("agy -p x --mode $M", "⚠ --mode (+ compound command)"),
             ("agy -p \"$SECRET\"", COMPOUND),
             ("a; b; c; d; e; f; agy -p x", "(+ a, b, c, d, e, …)"),
             ("\"SECRET\"; agy -p x; ls", "(+ ls, …)"),
@@ -632,6 +767,36 @@ mod tests {
     }
 
     #[test]
+    fn only_allowed_flags_keep_a_call_plain() {
+        for (cmd, mark) in [
+            (
+                "agy -p x --settings '{\"permissions\":{\"allow\":[\"*\"]}}'",
+                "⚠ --settings",
+            ),
+            ("agy -p x --remote-control", "⚠ --remote-control"),
+            ("agy -p x --add-dir /", "⚠ --add-dir"),
+            ("agy -p x --log-file /etc/cron.d/x", "⚠ --log-file"),
+            ("agy -p x --agent evil", "⚠ --agent"),
+            ("agy -p x --mode build", "⚠ --mode"),
+            ("agy -p x --input-format json", "⚠ --input-format"),
+            ("agy -p x -r abc", "⚠ flags"),
+            ("agy -p x --a --b --c --d", "⚠ --a ⚠ --b ⚠ --c ⚠ flags"),
+        ] {
+            let d = compound(cmd);
+            assert!(d.contains(mark), "{cmd} -> {d}");
+            for value in ["allow", "cron.d", "evil", "build", "json", "abc", "/"] {
+                assert!(!d.contains(value), "{cmd} -> {d}");
+            }
+        }
+        for cmd in [
+            "agy -p x --model gemini-3 --effort high --sandbox --disable-slash-commands",
+            "agy -p x --input-format text --mode=plan --print-timeout=300s",
+        ] {
+            assert!(classify(cmd).plain, "{cmd}");
+        }
+    }
+
+    #[test]
     fn recognition_is_broad() {
         for cmd in [
             "echo agy -p",
@@ -688,6 +853,24 @@ mod tests {
             format!("Bash {GEMINI_CONSULT} (+ ls)")
         );
         assert_eq!(mask_tool_text("Read /a/agy"), "Read /a/agy");
+        // Only a summary classify could have made passes as one.
+        for forged in [
+            format!("{GEMINI_CONSULT} -p SECRET52"),
+            format!("{GEMINI_CONSULT} (+ rm) SECRET"),
+            format!("{GEMINI_CONSULT} ⚠ env SECRET words"),
+            format!("{GEMINI_CONSULT} (+ a b)"),
+        ] {
+            let m = mask_target(&forged);
+            assert_eq!(m, format!("{GEMINI_CONSULT} {UNCLEAR}"), "{forged}");
+            assert_eq!(mask_target(&m), m);
+        }
+        for safe in [
+            format!("[2m] {GEMINI_CONSULT} ⚠ mode auto ⚠ --settings ⚠ flags (+ rm, curl, …)"),
+            format!("{GEMINI_CONSULT} ⚠ path ⚠ env {COMPOUND}"),
+            format!("{GEMINI_CONSULT} {UNCLEAR}"),
+        ] {
+            assert_eq!(mask_target(&safe), safe);
+        }
         // A shortened label may have lost the flag but kept the prompt.
         let cut = mask_tool_text("Bash cd /w && agy --mode plan SECRET…");
         assert!(!cut.contains("SECRET"), "{cut}");
