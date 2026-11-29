@@ -84,7 +84,38 @@ pub fn decode_frame(line: &str, todos: bool, account: bool) -> serde_json::Resul
     let mut f: Frame = serde_json::from_str(line)?;
     strip_todos(&mut f.snapshot, todos);
     strip_account(&mut f.snapshot, account);
+    strip_consult_prompts(&mut f.snapshot);
     Ok(f)
+}
+
+/// Masks Gemini consult prompts a remote sent. A collector older than the
+/// masking (or a modified one) may send a raw `agy -p <prompt>` command as a
+/// target; the receiving side applies the same masking as the local source
+/// before the frame is stored, so a prompt never sits in shared state.
+/// Masking is idempotent: a masked value is unchanged.
+pub fn strip_consult_prompts(snap: &mut Snapshot) {
+    use crate::consult::{mask_target, mask_tool_text};
+    for a in &mut snap.agents {
+        if a.tool == "Bash" || a.tool == "PowerShell" {
+            a.now = mask_target(&a.now);
+        }
+        for t in &mut a.transcript {
+            if t.1 == "tool" {
+                t.2 = mask_tool_text(&t.2);
+            }
+        }
+    }
+    for t in &mut snap.tools {
+        if t.tool == "Bash" || t.tool == "PowerShell" {
+            t.target = mask_target(&t.target);
+        }
+    }
+    for m in &mut snap.messages {
+        if m.kind == MsgKind::Perm {
+            m.text = mask_tool_text(&m.text);
+            m.label = mask_tool_text(&m.label);
+        }
+    }
 }
 
 /// Drops todo items a remote sent without being asked (defence in depth).
@@ -546,6 +577,76 @@ mod tests {
         let old = r#"{"v":1,"snapshot":{"taken_at":1,"hosts":[{"name":"r","region":"","connected":true,"cpu_pct":0,"mem_pct":0,"rtt_ms":null}],"agents":[],"messages":[],"tools":[],"tasks":[],"metrics":{"tokens_per_sec":{"samples":[]},"cost_per_hour":{"samples":[]},"tools_per_min":{"samples":[]},"msgs_per_min":{"samples":[]},"errors":{"samples":[]},"ctx_avg":{"samples":[]}},"source":"x"}}"#;
         let f: Frame = serde_json::from_str(old).unwrap();
         assert_eq!(f.snapshot.hosts[0].account, None);
+    }
+
+    #[test]
+    fn raw_consult_prompt_in_a_remote_frame_is_masked_on_arrival() {
+        let secret = "PROMPT-SENTINEL-42";
+        let raw = format!("agy -p \"{secret}\" --mode plan");
+        let mixed = format!("agy -p {secret} && rm -rf ~");
+        let snap = Snapshot {
+            agents: vec![
+                Agent {
+                    id: "a".into(),
+                    tool: "Bash".into(),
+                    now: format!("[1m05s] {raw}"),
+                    transcript: vec![
+                        (1, "tool".into(), format!("Bash {raw}")),
+                        (2, "assistant".into(), "Bash is fine".into()),
+                    ],
+                    ..Default::default()
+                },
+                Agent {
+                    id: "b".into(),
+                    tool: "Bash".into(),
+                    now: mixed.clone(),
+                    ..Default::default()
+                },
+            ],
+            tools: vec![ToolCall {
+                ts: 1,
+                agent: "a".into(),
+                tool: "Bash".into(),
+                target: raw.clone(),
+                duration_ms: None,
+                ok: None,
+            }],
+            messages: vec![Message {
+                kind: MsgKind::Perm,
+                label: format!("Bash {mixed}"),
+                text: format!("Bash {mixed}"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&Frame {
+            v: PROTOCOL,
+            snapshot: snap,
+        })
+        .unwrap();
+        assert!(line.contains(secret));
+        let f = decode_frame(&line, false, true).unwrap();
+        let all = serde_json::to_string(&f.snapshot).unwrap();
+        assert!(!all.contains(secret), "{all}");
+        let s = &f.snapshot;
+        assert_eq!(s.agents[0].now, format!("[1m05s] {GEMINI_CONSULT}"));
+        assert_eq!(
+            s.agents[0].transcript[0].2,
+            format!("Bash {GEMINI_CONSULT}")
+        );
+        assert_eq!(s.agents[0].transcript[1].2, "Bash is fine");
+        assert_eq!(s.tools[0].target, GEMINI_CONSULT);
+        // The rest of a compound command stays visible.
+        assert!(s.agents[1].now.contains("rm -rf ~"), "{}", s.agents[1].now);
+        assert!(s.messages[0].text.contains("rm -rf ~"));
+        // Already masked frames pass unchanged.
+        let line = serde_json::to_string(&Frame {
+            v: PROTOCOL,
+            snapshot: f.snapshot.clone(),
+        })
+        .unwrap();
+        let again = decode_frame(&line, false, true).unwrap();
+        assert_eq!(serde_json::to_string(&again.snapshot).unwrap(), all);
     }
 
     #[test]
