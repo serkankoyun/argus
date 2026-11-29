@@ -669,6 +669,21 @@ mod tests {
         let out = screen(&app, 187, 54);
         assert!(out.contains("Gemini'ye danışıyor"), "{out}");
         assert!(out.contains("token ? · maliyet ?"), "{out}");
+        // A compound consult is still a consult; what else runs stays visible.
+        let label = |app: &App, t: &str| common::plain_activity(app, "Bash", t);
+        assert_eq!(
+            label(&app, &format!("[1m05s] {GEMINI_CONSULT} ⚠ env (+ rm)")),
+            "[1m05s] Gemini'ye danışıyor ⚠ env (+ rm)"
+        );
+        let unclear = format!("{GEMINI_CONSULT} {}", crate::consult::UNCLEAR);
+        assert_eq!(
+            label(&app, &unclear),
+            "Bash · Gemini (+ bileşik komut — tam metin Claude onay ekranında)"
+        );
+        app.snapshot.agents[0].now = format!("[1m05s] {unclear}");
+        let out = screen(&app, 187, 54);
+        assert!(out.contains("Gemini'ye danışıyor (+ "), "{out}");
+        assert!(out.contains("1 danışma sürüyor"), "{out}");
         for (w, h) in [(80, 24), (40, 10), (1, 1)] {
             for v in View::ALL {
                 app.view = v;

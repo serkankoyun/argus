@@ -167,9 +167,7 @@ impl Agent {
     /// A Gemini consult is in flight. Only a running call carries its time
     /// (`[0m12s] ` or `[bg 1m] `); a finished one stays as the last tool used.
     pub fn consulting_gemini(&self) -> bool {
-        self.state != AgentState::Done
-            && self.now.starts_with('[')
-            && self.now.ends_with(GEMINI_CONSULT)
+        self.state != AgentState::Done && self.now.starts_with('[') && is_consult_target(&self.now)
     }
 
     /// The group an agent belongs to: its Agent Teams team, else its project.
@@ -244,6 +242,17 @@ pub const GEMINI: &str = "@gemini";
 /// Tool target that stands in for a Gemini consult command. The command (and
 /// with it the prompt) is never kept: only that it was a consult, and its timing.
 pub const GEMINI_CONSULT: &str = "agy · Gemini";
+
+/// A tool target that stands for a Gemini consult: [`GEMINI_CONSULT`], maybe
+/// behind a `[1m05s] ` or `[bg 3m] ` marker and followed by a safe summary of
+/// what else the command runs (`agy · Gemini (+ rm)`).
+pub fn is_consult_target(target: &str) -> bool {
+    let t = target
+        .strip_prefix('[')
+        .and_then(|t| t.split_once("] "))
+        .map_or(target, |(_, rest)| rest);
+    t.starts_with(GEMINI_CONSULT)
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Message {

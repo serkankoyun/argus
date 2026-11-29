@@ -216,10 +216,9 @@ pub fn now_text(app: &App, a: &Agent) -> String {
         AgentState::Working => i.t("now-thinking"),
         AgentState::Waiting if target.starts_with("[bg ") => {
             let cmd = target.split_once("] ").map_or(target, |(_, c)| c);
-            let cmd = if cmd == GEMINI_CONSULT {
-                i.t("act-gemini")
-            } else {
-                cmd.to_string()
+            let cmd = match cmd.strip_prefix(GEMINI_CONSULT) {
+                Some(rest) => format!("{}{}", i.t("act-gemini"), consult_rest(app, rest)),
+                None => cmd.to_string(),
             };
             i.t_args("now-background", &[("what", cmd.as_str())])
         }
@@ -316,6 +315,13 @@ pub fn account_text(i18n: &I18n, acc: Option<&Account>, width: usize, with_email
 /// What a tool call does, in plain words: "Bash · running tests",
 /// "Edit · SetupWizardPage.tsx", "Agent → new tester". The raw command stays in
 /// the agent detail view.
+/// The summary after [`GEMINI_CONSULT`] in a consult target, in the UI
+/// language (the stored text is fixed English).
+pub fn consult_rest(app: &App, rest: &str) -> String {
+    rest.replace(crate::consult::UNCLEAR, &app.i18n.t("gemini-unclear"))
+        .replace(crate::consult::COMPOUND, &app.i18n.t("gemini-compound"))
+}
+
 pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
     let i = &app.i18n;
     let base = |p: &str| {
@@ -330,12 +336,14 @@ pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
         Some((m, rest)) => (format!("[{m}] "), rest),
         None => (String::new(), target),
     };
-    if target == GEMINI_CONSULT {
+    if let Some(rest) = target.strip_prefix(GEMINI_CONSULT) {
         // Only a running consult carries its time; a finished one is history.
+        // What else the command runs (and its warnings) stays visible.
+        let rest = consult_rest(app, rest);
         return if mark.is_empty() {
-            format!("{tool} · Gemini")
+            format!("{tool} · Gemini{rest}")
         } else {
-            format!("{mark}{}", i.t("act-gemini"))
+            format!("{mark}{}{rest}", i.t("act-gemini"))
         };
     }
     let what = match tool {

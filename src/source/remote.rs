@@ -94,14 +94,32 @@ pub fn decode_frame(line: &str, todos: bool, account: bool) -> serde_json::Resul
 /// before the frame is stored, so a prompt never sits in shared state.
 /// Masking is idempotent: a masked value is unchanged.
 pub fn strip_consult_prompts(snap: &mut Snapshot) {
-    use crate::consult::{mask_target, mask_tool_text};
+    use crate::consult::{classify, mask_target, mask_tool_text, short_text};
     for a in &mut snap.agents {
-        if a.tool == "Bash" || a.tool == "PowerShell" {
-            a.now = mask_target(&a.now);
-        }
+        // Whatever the tool: an older collector may have put a command here.
+        a.now = mask_target(&a.now);
+        // Tools that ran a consult: their later failures may quote the prompt.
+        let mut consulted: Vec<String> = Vec::new();
         for t in &mut a.transcript {
-            if t.1 == "tool" {
-                t.2 = mask_tool_text(&t.2);
+            match t.1.as_str() {
+                "tool" => {
+                    t.2 = mask_tool_text(&t.2);
+                    if let Some((tool, rest)) = t.2.split_once(' ') {
+                        if is_consult_target(rest) && !consulted.iter().any(|c| c == tool) {
+                            consulted.push(tool.to_string());
+                        }
+                    }
+                }
+                "error" => {
+                    let failed = t.2.split_once(" failed").map(|(tool, _)| tool.to_string());
+                    match failed {
+                        Some(tool) if consulted.contains(&tool) || classify(&t.2).consult => {
+                            t.2 = format!("{tool} failed");
+                        }
+                        _ => t.2 = mask_tool_text(&t.2),
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -113,7 +131,10 @@ pub fn strip_consult_prompts(snap: &mut Snapshot) {
     for m in &mut snap.messages {
         if m.kind == MsgKind::Perm {
             m.text = mask_tool_text(&m.text);
-            m.label = mask_tool_text(&m.label);
+            // The label is a cut of the text: derive it again when masked.
+            if mask_tool_text(&m.label) != m.label {
+                m.label = short_text(&m.text, 40);
+            }
         }
     }
 }
@@ -593,12 +614,19 @@ mod tests {
                     transcript: vec![
                         (1, "tool".into(), format!("Bash {raw}")),
                         (2, "assistant".into(), "Bash is fine".into()),
+                        // An older collector kept the first line of the output.
+                        (
+                            3,
+                            "error".into(),
+                            format!("Bash failed: quota for {secret}"),
+                        ),
+                        (4, "error".into(), "Read failed: no such file".into()),
                     ],
                     ..Default::default()
                 },
                 Agent {
                     id: "b".into(),
-                    tool: "Bash".into(),
+                    tool: "Read".into(),
                     now: mixed.clone(),
                     ..Default::default()
                 },
@@ -613,7 +641,8 @@ mod tests {
             }],
             messages: vec![Message {
                 kind: MsgKind::Perm,
-                label: format!("Bash {mixed}"),
+                // Cut to 40 characters by the collector.
+                label: format!("Bash agy --mode plan -p {secret} &&…"),
                 text: format!("Bash {mixed}"),
                 ..Default::default()
             }],
@@ -635,10 +664,13 @@ mod tests {
             format!("Bash {GEMINI_CONSULT}")
         );
         assert_eq!(s.agents[0].transcript[1].2, "Bash is fine");
+        assert_eq!(s.agents[0].transcript[2].2, "Bash failed");
+        assert_eq!(s.agents[0].transcript[3].2, "Read failed: no such file");
         assert_eq!(s.tools[0].target, GEMINI_CONSULT);
-        // The rest of a compound command stays visible.
-        assert!(s.agents[1].now.contains("rm -rf ~"), "{}", s.agents[1].now);
-        assert!(s.messages[0].text.contains("rm -rf ~"));
+        // What else a compound command runs stays visible, whatever the tool.
+        assert_eq!(s.agents[1].now, format!("{GEMINI_CONSULT} (+ rm)"));
+        assert_eq!(s.messages[0].text, format!("Bash {GEMINI_CONSULT} (+ rm)"));
+        assert_eq!(s.messages[0].label, s.messages[0].text);
         // Already masked frames pass unchanged.
         let line = serde_json::to_string(&Frame {
             v: PROTOCOL,
