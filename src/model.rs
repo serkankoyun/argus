@@ -245,31 +245,6 @@ pub const GEMINI: &str = "@gemini";
 /// with it the prompt) is never kept: only that it was a consult, and its timing.
 pub const GEMINI_CONSULT: &str = "agy · Gemini";
 
-/// A shell command that asks Gemini through the Antigravity CLI: it starts with
-/// `agy -p`, `agy --print` or `agy --prompt`. Leading blanks, a path in front
-/// (`~/.local/bin/agy`), `.exe`, quotes around the program and the PowerShell
-/// call operator (`& agy.exe -p`) are tolerated. A command that merely mentions
-/// `agy` (`echo agy -p`, `agy --version`, `magy -p`) is not a consult.
-pub fn is_gemini_consult(command: &str) -> bool {
-    let t = command.trim_start();
-    let t = t.strip_prefix('&').map_or(t, str::trim_start);
-    let (program, rest) = match t.chars().next() {
-        Some(q @ ('"' | '\'')) => match t[1..].find(q) {
-            Some(end) => (&t[1..1 + end], &t[2 + end..]),
-            None => return false,
-        },
-        _ => t.split_at(t.find(char::is_whitespace).unwrap_or(t.len())),
-    };
-    if !rest.starts_with(char::is_whitespace) {
-        return false;
-    }
-    let file = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    let file = file.to_ascii_lowercase();
-    let flag = rest.split_whitespace().next().unwrap_or("");
-    file.strip_suffix(".exe").unwrap_or(&file) == "agy"
-        && matches!(flag, "-p" | "--print" | "--prompt")
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Message {
     pub ts: Millis,
@@ -810,44 +785,6 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recognizes_gemini_consults() {
-        for cmd in [
-            "agy -p \"x\"",
-            "  agy -p \"x\" --mode plan --output-format text",
-            "agy --print \"x\"",
-            "agy --prompt x",
-            "agy -p",
-            "/home/u/.local/bin/agy --print \"x\"",
-            "~/.local/bin/agy -p x",
-            "agy.exe -p x",
-            "AGY.EXE --prompt x",
-            "C:\\Tools\\agy.exe -p x",
-            "& \"C:\\Program Files\\Antigravity\\agy.exe\" -p \"x\"",
-            "\tagy\t-p x",
-        ] {
-            assert!(is_gemini_consult(cmd), "should match: {cmd}");
-        }
-        for cmd in [
-            "echo agy -p",
-            "agy --version",
-            "magy -p",
-            "agy",
-            "agy x -p",
-            "agy-p x",
-            "agy -px",
-            "agy --print-timeout 300s -p x",
-            "agy --mode plan -p x",
-            "git log | agy -p x",
-            "\"agy -p x",
-            "/home/u/magy -p x",
-            "agy.sh -p x",
-            "",
-        ] {
-            assert!(!is_gemini_consult(cmd), "should not match: {cmd}");
-        }
-    }
 
     #[test]
     fn gemini_is_named_and_leaves_with_finished_agents() {
