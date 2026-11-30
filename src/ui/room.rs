@@ -14,7 +14,7 @@ use super::common::*;
 use super::graph::{draw_links, TRAVEL};
 use super::layout::{self, Node};
 use crate::app::App;
-use crate::model::{AgentState, Message, MsgKind, YOU};
+use crate::model::{AgentState, Message, MsgKind, GEMINI, YOU};
 
 const NODE_W: u16 = 30;
 const NODE_H: u16 = 5;
@@ -93,6 +93,16 @@ fn draw_card(buf: &mut Buffer, r: Rect, n: &Node, app: &App) {
         ];
         Paragraph::new(lines)
             .block(Block::bordered().border_style(Style::new().fg(c)).style(bg))
+            .render(r, buf);
+        return;
+    }
+    if n.id == GEMINI {
+        Paragraph::new(gemini_lines(app))
+            .block(
+                Block::bordered()
+                    .border_style(Style::new().fg(CYAN))
+                    .style(bg),
+            )
             .render(r, buf);
         return;
     }

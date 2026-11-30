@@ -13,7 +13,7 @@ use ratatui::Frame;
 use super::common::*;
 use super::layout::{self, Node};
 use crate::app::App;
-use crate::model::{Message, Millis, MsgKind, Snapshot, YOU};
+use crate::model::{Message, Millis, MsgKind, Snapshot, GEMINI, YOU};
 
 /// How long a message takes to travel along an edge, in ms.
 pub const TRAVEL: Millis = 4_000;
@@ -234,6 +234,16 @@ fn dim_color(c: Color) -> Color {
 
 fn draw_node(buf: &mut Buffer, r: Rect, n: &Node, app: &App) {
     Clear.render(r, buf);
+    if n.id == GEMINI {
+        Paragraph::new(gemini_lines(app))
+            .block(
+                Block::bordered()
+                    .border_style(Style::new().fg(CYAN))
+                    .style(Style::new().bg(Color::Rgb(22, 27, 34))),
+            )
+            .render(r, buf);
+        return;
+    }
     if n.id == YOU {
         let c = pulse_color(app, crate::model::AgentState::Waiting);
         let pending = app

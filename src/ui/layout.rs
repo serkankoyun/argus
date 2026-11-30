@@ -2,7 +2,7 @@
 
 use ratatui::layout::Rect;
 
-use crate::model::{Snapshot, YOU};
+use crate::model::{Snapshot, GEMINI, YOU};
 
 #[derive(Debug, Clone)]
 pub struct Node {
@@ -49,7 +49,12 @@ pub fn place(
     if hosts.is_empty() {
         return (nodes, groups);
     }
-    let reserve = if with_you { node_h + 1 } else { 0 };
+    let with_gemini = consults_gemini(s);
+    let reserve = if with_you || with_gemini {
+        node_h + 1
+    } else {
+        0
+    };
     let bands = hosts.len() as u16;
     let band_w = area.width / bands.max(1);
     for (bi, (host, members)) in hosts.into_iter().enumerate() {
@@ -103,7 +108,24 @@ pub fn place(
             y: area.y + area.height.saturating_sub(node_h / 2 + 1),
         });
     }
+    if with_gemini {
+        nodes.push(gemini_node(area, node_w, node_h));
+    }
     (nodes, groups)
+}
+
+/// Some agent consulted Gemini: the graph shows a Gemini node.
+pub fn consults_gemini(s: &Snapshot) -> bool {
+    s.messages.iter().any(|m| m.to == GEMINI)
+}
+
+/// The Gemini node sits in the bottom-left corner (you are bottom-right).
+fn gemini_node(area: Rect, node_w: u16, node_h: u16) -> Node {
+    Node {
+        id: GEMINI.into(),
+        x: area.x + node_w / 2 + 1,
+        y: area.y + area.height.saturating_sub(node_h / 2 + 1),
+    }
 }
 
 /// Team hierarchy: coordinators centered on top, one cluster per team below
@@ -134,6 +156,12 @@ pub fn place_teams(s: &Snapshot, area: Rect, node_w: u16, node_h: u16) -> (Vec<N
         }
     }
     teams.sort_by_key(|(_, m)| std::cmp::Reverse(m.len()));
+    let bottom = if consults_gemini(s) {
+        nodes.push(gemini_node(area, node_w, node_h));
+        node_h + 1
+    } else {
+        0
+    };
     if teams.is_empty() {
         return (nodes, groups);
     }
@@ -141,7 +169,7 @@ pub fn place_teams(s: &Snapshot, area: Rect, node_w: u16, node_h: u16) -> (Vec<N
         x: area.x,
         y: area.y + top_h,
         width: area.width,
-        height: area.height.saturating_sub(top_h),
+        height: area.height.saturating_sub(top_h + bottom),
     };
     let max_cols = (body.width / (node_w + 4)).max(1) as usize;
     let cols = teams.len().min(max_cols).max(1);

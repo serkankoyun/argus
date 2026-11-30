@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    task_text, AgentState, Millis, MsgKind, Snapshot, StageStatus, Task, TaskStatus, YOU,
+    task_text, AgentState, Millis, MsgKind, Snapshot, StageStatus, Task, TaskStatus, GEMINI, YOU,
 };
 use crate::source::todos::fold;
 
@@ -649,7 +649,10 @@ impl<'a> Builder<'a> {
                 .messages
                 .iter()
                 .rev()
-                .find(|m| m.from == a.id && m.answered_at.is_none() && m.to != YOU)
+                // A Gemini consult is the agent's own work, not a wait on an agent.
+                .find(|m| {
+                    m.from == a.id && m.answered_at.is_none() && m.to != YOU && m.to != GEMINI
+                })
             {
                 (
                     Reason::WaitsAgent(s.name_of(&m.to).to_string()),

@@ -164,6 +164,12 @@ impl Agent {
         self.now.starts_with("[bg ") || self.now.starts_with("[wait ")
     }
 
+    /// A Gemini consult is in flight. Only a running call carries its time
+    /// (`[0m12s] ` or `[bg 1m] `); a finished one stays as the last tool used.
+    pub fn consulting_gemini(&self) -> bool {
+        self.state != AgentState::Done && self.now.starts_with('[') && is_consult_target(&self.now)
+    }
+
     /// The group an agent belongs to: its Agent Teams team, else its project.
     pub fn team_key(&self) -> String {
         match &self.team {
@@ -228,6 +234,25 @@ pub fn task_text(task: &str) -> &str {
 
 /// Id used for the human operator in messages.
 pub const YOU: &str = "@you";
+
+/// Id of the Gemini node: an agent that runs a Gemini consult (`agy -p ...`)
+/// sends it a request. Gemini is not an agent: it has no state, tokens or cost.
+pub const GEMINI: &str = "@gemini";
+
+/// Tool target that stands in for a Gemini consult command. The command (and
+/// with it the prompt) is never kept: only that it was a consult, and its timing.
+pub const GEMINI_CONSULT: &str = "agy · Gemini";
+
+/// A tool target that stands for a Gemini consult: [`GEMINI_CONSULT`], maybe
+/// behind a `[1m05s] ` or `[bg 3m] ` marker and followed by a safe summary of
+/// what else the command runs (`agy · Gemini (+ rm)`).
+pub fn is_consult_target(target: &str) -> bool {
+    let t = target
+        .strip_prefix('[')
+        .and_then(|t| t.split_once("] "))
+        .map_or(target, |(_, rest)| rest);
+    t.starts_with(GEMINI_CONSULT)
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Message {
@@ -597,6 +622,9 @@ impl Snapshot {
         if id == YOU {
             return "you";
         }
+        if id == GEMINI {
+            return "Gemini";
+        }
         self.agent(id).map(|a| a.name.as_str()).unwrap_or(id)
     }
 
@@ -736,7 +764,7 @@ impl Snapshot {
         self.agents.retain(|a| a.state != AgentState::Done);
         self.tools.retain(|t| !gone(&t.agent));
         self.messages
-            .retain(|m| !(gone(&m.from) && (gone(&m.to) || m.to == YOU)));
+            .retain(|m| !(gone(&m.from) && (gone(&m.to) || m.to == YOU || m.to == GEMINI)));
     }
 
     /// Agents ordered as a tree: each root followed by its descendants,
@@ -766,6 +794,34 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gemini_is_named_and_leaves_with_finished_agents() {
+        let mut s = Snapshot {
+            agents: vec![Agent {
+                id: "a".into(),
+                state: AgentState::Done,
+                ..Agent::default()
+            }],
+            messages: vec![Message {
+                from: "a".into(),
+                to: GEMINI.into(),
+                ..Message::default()
+            }],
+            ..Snapshot::default()
+        };
+        assert_eq!(s.name_of(GEMINI), "Gemini");
+        let mut a = Agent {
+            state: AgentState::Working,
+            now: format!("[0m12s] {GEMINI_CONSULT}"),
+            ..Agent::default()
+        };
+        assert!(a.consulting_gemini());
+        a.now = GEMINI_CONSULT.into(); // finished: only the last tool used
+        assert!(!a.consulting_gemini());
+        s.hide_finished();
+        assert!(s.messages.is_empty());
+    }
 
     fn agent(id: &str, parent: Option<&str>) -> Agent {
         Agent {
