@@ -107,7 +107,10 @@ shows one.
 2. Otherwise the run is placed by its stages: the step that covers its current stage (the
    first active one, else the first not done or skipped). When every stage of an agent step
    is done, the run is placed on the first step after the last agent step, marked
-   *inferred*.
+   *inferred*. A stage whose latest decision rejects (`RET`, `VETO`, `REJECT`, and CI red:
+   `KIRMIZI`, `RED`, `FAIL`) is not done: unless another stage is active, the run is placed on
+   the target of the loop whose `from` is the step covering that stage (`review` → `dev`,
+   `ci` → `dev`), or stays on that step if there is no such loop.
 3. Steps no run can reach without a `delivery` block (intake, gates, deploy, live) show
    "not connected" until some run carries a `delivery` block.
 

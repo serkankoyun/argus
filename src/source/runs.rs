@@ -6,7 +6,8 @@
 //! with each stage's `id` and `agent` type) and stage files such as
 //! `analysis.md`, `dev.md`, `dev-wip.md`, `qa-2.md`. A stage file may start
 //! with a `---` front matter (`stage`, `status`, `owner`); its first lines may
-//! hold a decision (`KABUL`, `RET`, `ONAY`, `VETO`, `ACCEPT`, `REJECT`).
+//! hold a decision (`KABUL`, `RET`, `ONAY`, `VETO`, `ACCEPT`, `REJECT`; CI red:
+//! `KIRMIZI`, `RED`, `FAIL`).
 //! Everything is optional and read leniently: files are often left `pending`
 //! while the work goes on, so live agents whose description names the run
 //! (`<name> · R-20261114-1720-slug · <task>`) fill in what files do not say.
@@ -120,7 +121,8 @@ pub fn stage_of_type(kind: &str) -> Option<&'static str> {
 }
 
 const ACCEPT: [&str; 4] = ["KABUL", "ONAY", "ACCEPT", "APPROVE"];
-const REJECT: [&str; 3] = ["RET", "VETO", "REJECT"];
+/// Rejections, including a red CI (`KIRMIZI`, `RED`, `FAIL`).
+const REJECT: [&str; 6] = ["RET", "VETO", "REJECT", "KIRMIZI", "RED", "FAIL"];
 
 /// A review decision on a line: `Karar: KABUL`, `**Karar: KOŞULLU ONAY.**`,
 /// `Decision: REJECT`, or the word alone (`RET`). Headings that merely start
@@ -605,6 +607,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!((f.decision.as_str(), f.rejections), ("KABUL", 1));
+        // ci.md: a red pipeline rejects like a review.
+        let f = parse_stage_file(
+            "ci.md",
+            "---\nstage: ci\nstatus: done\n---\n\nKarar: KIRMIZI\n",
+            1,
+        )
+        .unwrap();
+        assert_eq!((f.decision.as_str(), f.rejections), ("KIRMIZI", 1));
+        assert_eq!(decision_in("Sonuç: FAIL"), Some("FAIL".into()));
+        assert_eq!(decision_in("Red flags found in the log"), None);
         // security.md: conditional approval.
         assert_eq!(
             decision_in("**Karar: KOŞULLU ONAY.** Kod kendi içinde sağlam. OTP, oturum").as_deref(),

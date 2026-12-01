@@ -295,7 +295,19 @@ pub fn place(lp: &DeliveryLoop, run: &Run) -> Placement {
         .any(|s| agent_stage(&s.key) && !finished(s.status));
     let last_agent = lp.steps.iter().rposition(|s| s.kind == StepKind::Agent);
     if unfinished_agent_work || last_agent.is_none() {
-        let by_current = run.current().and_then(|c| covering(&c.key));
+        let cur = run.current();
+        // A rejected stage (review veto, red CI) goes back along its loop.
+        if let Some(c) = cur.filter(|c| c.status == StageStatus::Rejected) {
+            if let Some(from) = covering(&c.key) {
+                let back = lp
+                    .loops
+                    .iter()
+                    .find(|l| l.from == lp.steps[from].id)
+                    .and_then(|l| lp.steps.iter().position(|s| s.id == l.to));
+                return at(Some(back.unwrap_or(from)), false);
+            }
+        }
+        let by_current = cur.and_then(|c| covering(&c.key));
         let by_first = || {
             run.stages
                 .iter()
@@ -429,7 +441,27 @@ mod tests {
         assert_eq!((step_id(&lp, p), p.inferred), ("test", false));
         // A fresh run with nothing started waits at its first stage.
         assert_eq!(step_id(&lp, place(&lp, &run([P; 8]))), "analysis");
-        // A rejected review sends it back but it stays in the review box.
+    }
+
+    #[test]
+    fn rejected_stage_follows_its_loop_back() {
+        let lp = builtin();
+        // QA veto: review -> dev.
+        assert_eq!(
+            step_id(&lp, place(&lp, &run([S, S, D, D, X, P, P, P]))),
+            "dev"
+        );
+        // Red CI: ci -> dev, even with every other agent stage done.
+        let p = place(&lp, &run([D, D, D, D, D, S, X, P]));
+        assert_eq!((step_id(&lp, p), p.inferred), ("dev", false));
+        // A live stage wins over an older rejection.
+        assert_eq!(
+            step_id(&lp, place(&lp, &run([D, D, R, D, X, P, P, P]))),
+            "dev"
+        );
+        // No loop from the covering step: the run stays put.
+        let mut lp = lp;
+        lp.loops.clear();
         assert_eq!(
             step_id(&lp, place(&lp, &run([S, S, D, D, X, P, P, P]))),
             "review"
