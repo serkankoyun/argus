@@ -297,6 +297,8 @@ stage files (`~` marks a run placed past the agents by inference). An orchestrat
 `runs/delivery-loop.json` (its own loop) and a `delivery` block in `run.json` (the step, the
 round and the gate decisions); see [DELIVERY.md](DELIVERY.md). Gate records never carry who
 decided. Steps only a `delivery` block can reach show **not connected** until some run has one.
+When the boxes do not fit above the run table (an 80x24 terminal, for example), the loop
+becomes a compact numbered list in columns, so every step and the selected run stay on screen.
 
 ### Runs and stages in the Task map
 

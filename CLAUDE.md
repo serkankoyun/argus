@@ -9,6 +9,8 @@ screens in tmux, compare with the coordinator, then ship).
   The maintainer talks to Claude in Turkish; the app UI is multilingual.
 - Every user-visible string goes through `I18n` (`locales/*.ftl`). Add each new key to
   **all** locale files — `cargo test` fails otherwise.
+  A count that selects a plural form (`[one]` / `*[other]`) goes through `I18n::t_count`,
+  which passes a number; `t_args` passes text and always picks `other`.
 - Argus must always work **standalone on the local machine** with no hub, SSH or network.
   Remote hosts are an optional extra.
 - The collector must parse leniently: unknown fields are ignored, missing ones degrade.

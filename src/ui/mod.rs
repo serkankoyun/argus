@@ -493,6 +493,61 @@ mod tests {
     }
 
     #[test]
+    fn delivery_fits_80x24() {
+        use ratatui::crossterm::event::KeyCode;
+        for lang in ["en", "tr"] {
+            let mut app = app_with(DemoSource::new(lang).poll());
+            app.i18n = I18n::new(Some(lang));
+            press(&mut app, KeyCode::Char('d'));
+            let lp = delivery::active_loop(&app);
+            let runs = delivery::placed_runs(&lp, &app.snapshot.runs);
+            for sel in [0, runs.len() - 1] {
+                app.delivery_sel = sel;
+                let s = screen(&app, 80, 24);
+                // Every step, gates included, is on screen.
+                for (idx, step) in lp.steps.iter().enumerate() {
+                    let gate = step.gate.map(|g| format!("[{g}] ")).unwrap_or_default();
+                    let label: String = delivery::step_label(&app.i18n, step)
+                        .chars()
+                        .take(4)
+                        .collect();
+                    let want = format!("{:>2} {gate}{label}", idx + 1);
+                    assert!(
+                        s.contains(&want),
+                        "{lang}: {want:?}
+{s}"
+                    );
+                }
+                // The legend has its own line, below the last step row.
+                let loops = app.i18n.t("delivery-loops");
+                let legend = s
+                    .lines()
+                    .position(|l| l.contains(&format!("{loops}:")))
+                    .unwrap();
+                let last_step = s
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, l)| l.contains("16 "))
+                    .map(|(n, _)| n)
+                    .last()
+                    .unwrap();
+                assert!(
+                    legend > last_step,
+                    "{lang}
+{s}"
+                );
+                // The selected run is visible in the table.
+                let id: String = runs[sel].0.id.chars().take(15).collect();
+                assert!(
+                    s.contains(&id),
+                    "{lang} sel {sel}: {id}
+{s}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn tabs_fit_and_keep_backlog_at_120_columns() {
         use ratatui::crossterm::event::KeyCode;
         for lang in ["en", "tr"] {
