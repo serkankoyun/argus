@@ -629,6 +629,38 @@ mod tests {
         assert!(r.planned.is_empty());
     }
 
+    #[test]
+    fn delivery_block_and_loop_file() {
+        let d = parse_run_json(
+            r#"{"id":"R-20261201-1030-x","delivery":{"step":"gate-accept","round":2,
+                "gates":[{"step":"gate-develop","decision":"approved","by":"someone"}]}}"#,
+            "x",
+        );
+        let del = d.delivery.clone().unwrap();
+        assert_eq!(
+            (del.step.as_str(), del.round, del.gates.len()),
+            ("gate-accept", 2, 1)
+        );
+        let runs = build_runs(vec![d], &Snapshot::default(), "box", 0);
+        assert_eq!(runs[0].delivery, Some(del));
+        // A broken file in the first folder, a valid one in the second.
+        let root = std::env::temp_dir().join(format!("argus-loop-{}", std::process::id()));
+        let (a, b) = (root.join("a/runs"), root.join("b/runs"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("delivery-loop.json"), "{ nope").unwrap();
+        std::fs::write(
+            b.join("delivery-loop.json"),
+            r#"{"version":1,"title":"T","steps":[{"id":"only","label":"Only"}]}"#,
+        )
+        .unwrap();
+        let mut reader = RunReader::default();
+        let lp = reader.read_loop(&[a.clone(), b.clone()]).unwrap();
+        assert_eq!(lp.title, "T");
+        assert!(reader.read_loop(&[a]).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn agent(id: &str, name: &str, kind: &str, parent: Option<&str>, state: AgentState) -> Agent {
         Agent {
             id: id.into(),
