@@ -733,7 +733,6 @@ fn demo_runs(now: Millis) -> Vec<Run> {
     ]
 }
 
-/// Agent type a demo run plans for each stage.
 /// A `runs/delivery-loop.json` an orchestrator might write.
 const DEMO_LOOP: &str = r#"{
   "version": 1,
@@ -830,6 +829,7 @@ fn demo_delivery_runs(now: Millis) -> Vec<Run> {
     ]
 }
 
+/// Agent type a demo run plans for each stage.
 fn demo_role(stage: &str) -> &'static str {
     match stage {
         "analysis" => "analyst",
