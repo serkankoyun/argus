@@ -86,7 +86,8 @@ The maintainer opted in to automatic releases (Nov 14, 2026):
 - `src/source/` — data sources: `claude.rs` (live `~/.claude` collector), `demo.rs`
   (scripted simulation), `system.rs` (host metrics, running `claude` processes), `pricing.rs`,
   `events.rs` (lifecycle events), `hook.rs` (`argus hook`), `groups.rs` (team rules),
-  `runs.rs` (orchestrator runs), `todos.rs` (`tasks/todo.md` for the Backlog)
+  `runs.rs` (orchestrator runs, `delivery-loop.json`), `todos.rs` (`tasks/todo.md` for the Backlog)
 - `src/model.rs` — `Snapshot`, `Agent`, `Message`, `ToolCall`, `Task`, `Host`, `Metrics`
 - `src/queue.rs` — the Backlog model (`queue::build(&Snapshot)`, pure, no ratatui)
+- `src/delivery.rs` — the delivery loop (`docs/DELIVERY.md`): parsing, built-in loop, run placement (pure)
 - `src/app.rs` — state, views, keys; `src/ui/` — one module per view
