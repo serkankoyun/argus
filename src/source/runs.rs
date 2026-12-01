@@ -7,7 +7,8 @@
 //! `analysis.md`, `dev.md`, `dev-wip.md`, `qa-2.md`. A stage file may start
 //! with a `---` front matter (`stage`, `status`, `owner`); its first lines may
 //! hold a decision (`KABUL`, `RET`, `ONAY`, `VETO`, `ACCEPT`, `REJECT`; CI red:
-//! `KIRMIZI`, `RED`, `FAIL`).
+//! `KIRMIZI`, `RED`, `FAIL` only after a label such as `Karar:` or as a front
+//! matter `decision`; code blocks and table rows are skipped).
 //! Everything is optional and read leniently: files are often left `pending`
 //! while the work goes on, so live agents whose description names the run
 //! (`<name> · R-20261114-1720-slug · <task>`) fill in what files do not say.
@@ -121,14 +122,24 @@ pub fn stage_of_type(kind: &str) -> Option<&'static str> {
 }
 
 const ACCEPT: [&str; 4] = ["KABUL", "ONAY", "ACCEPT", "APPROVE"];
-/// Rejections, including a red CI (`KIRMIZI`, `RED`, `FAIL`).
-const REJECT: [&str; 6] = ["RET", "VETO", "REJECT", "KIRMIZI", "RED", "FAIL"];
+/// Review rejections; they also count alone on a line (`RET`).
+const REJECT: [&str; 3] = ["RET", "VETO", "REJECT"];
+/// A red CI. These are ordinary words in prose, headings and tables, so they
+/// count only after a label (`Karar:`, `Sonuç:`, `Decision:`) or as a front
+/// matter decision.
+const CI_RED: [&str; 3] = ["KIRMIZI", "RED", "FAIL"];
 
 /// A review decision on a line: `Karar: KABUL`, `**Karar: KOŞULLU ONAY.**`,
 /// `Decision: REJECT`, or the word alone (`RET`). Headings that merely start
 /// with a word (`## RET — kapanacaklar`) and templates naming both outcomes
 /// (`## Karar: KABUL / RET`) are not decisions.
 fn decision_in(line: &str) -> Option<String> {
+    decision_of(line, false)
+}
+
+/// `labelled` is true for a value that already sits under a label, such as
+/// a front matter `decision:`.
+fn decision_of(line: &str, labelled_value: bool) -> Option<String> {
     let t = line
         .trim()
         .trim_start_matches(['#', '*', '>', '-', ' '])
@@ -147,13 +158,14 @@ fn decision_in(line: &str) -> Option<String> {
         Some(r) => r.trim_start_matches(['*', ' ']),
         None => t,
     };
+    let labelled = labelled.is_some() || labelled_value;
     let words: Vec<String> = rest
         .split(|c: char| !(c.is_alphabetic()))
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect();
     let is_accept = |w: &str| ACCEPT.contains(&w);
-    let is_reject = |w: &str| REJECT.contains(&w);
+    let is_reject = |w: &str| REJECT.contains(&w) || (labelled && CI_RED.contains(&w));
     let (conditional, first) = match words.first().map(String::as_str) {
         Some("KOŞULLU") | Some("CONDITIONAL") => (true, words.get(1)?.as_str()),
         Some(w) => (false, w),
@@ -162,7 +174,7 @@ fn decision_in(line: &str) -> Option<String> {
     if !(is_accept(first) || is_reject(first)) {
         return None;
     }
-    if labelled.is_none() && words.len() > 1 + usize::from(conditional) {
+    if !labelled && words.len() > 1 + usize::from(conditional) {
         return None;
     }
     // A template that names both outcomes.
@@ -178,7 +190,7 @@ fn decision_in(line: &str) -> Option<String> {
 }
 
 pub fn is_rejection(decision: &str) -> bool {
-    REJECT.contains(&decision)
+    REJECT.contains(&decision) || CI_RED.contains(&decision)
 }
 
 /// Parses a stage file: front matter, then a decision in the first lines.
@@ -197,7 +209,7 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
                         "stage" => f.stage = v,
                         "status" => f.status = v.to_ascii_lowercase(),
                         "decision" | "karar" | "verdict" => {
-                            f.decision = decision_in(&v).unwrap_or_default()
+                            f.decision = decision_of(&v, true).unwrap_or_default()
                         }
                         _ => {}
                     }
@@ -213,7 +225,7 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
         f.decision.clear();
         return Some(f);
     }
-    let found: Vec<String> = body.lines().filter_map(decision_in).collect();
+    let found = body_decisions(body);
     f.rejections = found.iter().filter(|d| is_rejection(d)).count() as u32;
     if let Some(last) = found.last() {
         f.decision = last.clone();
@@ -222,6 +234,24 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
         f.rejections = 1;
     }
     Some(f)
+}
+
+/// Decisions in a stage file body, in order. Code blocks and table rows hold
+/// examples and per-step results, not the stage's decision.
+fn body_decisions(body: &str) -> Vec<String> {
+    let mut fence: Option<&str> = None;
+    let mut found = Vec::new();
+    for line in body.lines() {
+        let t = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(f), Some(m)) if f == m => fence = None,
+            (None, None) if !t.starts_with('|') => found.extend(decision_in(line)),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn parse_run_json(text: &str, dir_name: &str) -> RunDir {
@@ -617,6 +647,76 @@ mod tests {
         assert_eq!((f.decision.as_str(), f.rejections), ("KIRMIZI", 1));
         assert_eq!(decision_in("Sonuç: FAIL"), Some("FAIL".into()));
         assert_eq!(decision_in("Red flags found in the log"), None);
+        assert_eq!(decision_in("Decision: RED"), Some("RED".into()));
+    }
+
+    #[test]
+    fn ci_red_words_need_a_label() {
+        // A red word only counts on a labelled line, never as a heading,
+        // a bare line, a table cell or inside a code block.
+        for body in [
+            "## RED
+",
+            "FAIL
+",
+            "**KIRMIZI**
+",
+            "| Step | Result |
+|---|---|
+| lint | RED |
+",
+            "| FAIL |
+",
+            "```
+FAIL
+Karar: RET
+```
+",
+            "~~~
+RED
+~~~
+",
+        ] {
+            let f = parse_stage_file(
+                "ci.md",
+                &format!(
+                    "---
+stage: ci
+status: done
+---
+{body}"
+                ),
+                1,
+            )
+            .unwrap();
+            assert_eq!((f.decision.as_str(), f.rejections), ("", 0), "{body:?}");
+        }
+        let f = parse_stage_file(
+            "ci.md",
+            "---
+stage: ci
+status: done
+decision: FAIL
+---
+",
+            1,
+        )
+        .unwrap();
+        assert_eq!((f.decision.as_str(), f.rejections), ("FAIL", 1));
+        let f = parse_stage_file(
+            "ci.md",
+            "---
+stage: ci
+status: done
+---
+Sonuç: RED
+",
+            1,
+        )
+        .unwrap();
+        assert_eq!((f.decision.as_str(), f.rejections), ("RED", 1));
+        // Review rejections keep their bare form.
+        assert_eq!(decision_in("RET"), Some("RET".into()));
         // security.md: conditional approval.
         assert_eq!(
             decision_in("**Karar: KOŞULLU ONAY.** Kod kendi içinde sağlam. OTP, oturum").as_deref(),

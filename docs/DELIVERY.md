@@ -111,6 +111,15 @@ shows one.
    `KIRMIZI`, `RED`, `FAIL`) is not done: unless another stage is active, the run is placed on
    the target of the loop whose `from` is the step covering that stage (`review` → `dev`,
    `ci` → `dev`), or stays on that step if there is no such loop.
+
+   A stage file's decision comes from the front matter `decision` (or `verdict`) and from
+   labelled body lines (`Karar:`, `Sonuç:`, `Decision:`, `Verdict:`); a later body line wins,
+   since later rounds are appended. Review words
+   (`KABUL`, `ONAY`, `RET`, `VETO`, ...) may also stand alone on a line. The CI-red words
+   `KIRMIZI`, `RED` and `FAIL` count only after a label or as the front matter value: a
+   `## RED` heading, a bare `FAIL` line or a table cell is prose. Lines inside code blocks
+   and table rows are never read as decisions, and a line naming both outcomes
+   (`Karar: KABUL / RET`) is a template.
 3. Steps no run can reach without a `delivery` block (intake, gates, deploy, live) show
    "not connected" until some run carries a `delivery` block.
 
