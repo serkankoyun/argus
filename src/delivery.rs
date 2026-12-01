@@ -10,11 +10,14 @@ use crate::model::{Millis, Run, StageStatus};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepKind {
     Intake,
-    #[default]
-    Auto,
     Gate,
     Agent,
     Done,
+    /// Also any kind a newer sender knows and this build does not
+    /// (`serde(other)` must be the last variant).
+    #[default]
+    #[serde(other)]
+    Auto,
 }
 
 impl StepKind {
@@ -62,7 +65,9 @@ pub enum GateDecision {
     Approved,
     Rejected,
     Waiting,
+    /// Also any decision a newer sender knows and this build does not.
     #[default]
+    #[serde(other)]
     Unknown,
 }
 
@@ -459,6 +464,11 @@ mod tests {
             step_id(&lp, place(&lp, &run([D, D, R, D, X, P, P, P]))),
             "dev"
         );
+        // A running review wins over a red CI: the run is in review.
+        assert_eq!(
+            step_id(&lp, place(&lp, &run([D, D, D, D, R, P, X, P]))),
+            "review"
+        );
         // No loop from the covering step: the run stays put.
         let mut lp = lp;
         lp.loops.clear();
@@ -466,6 +476,17 @@ mod tests {
             step_id(&lp, place(&lp, &run([S, S, D, D, X, P, P, P]))),
             "review"
         );
+    }
+
+    #[test]
+    fn unknown_wire_values_are_tolerated() {
+        let k: StepKind = serde_json::from_str("\"Checkpoint\"").unwrap();
+        let d: GateDecision = serde_json::from_str("\"Deferred\"").unwrap();
+        assert_eq!((k, d), (StepKind::Auto, GateDecision::Unknown));
+        let g: GateRecord =
+            serde_json::from_str(r#"{"step":"gate-accept","decision":"Escalated","at":null}"#)
+                .unwrap();
+        assert_eq!(g.decision, GateDecision::Unknown);
     }
 
     #[test]
