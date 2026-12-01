@@ -212,6 +212,7 @@ impl Source for ClaudeSource {
         }
         let dirs = super::runs::find_dirs(snap.agents.iter().map(|a| a.cwd.as_str()));
         let found = self.runs.read(&dirs, now);
+        snap.delivery_loop = self.runs.read_loop(&dirs);
         snap.runs = super::runs::build_runs(found, &snap, &host.name, now);
         if let Some(reader) = self.todos.as_mut() {
             let files = super::todos::find_todo_files(snap.agents.iter().map(|a| a.cwd.as_str()));

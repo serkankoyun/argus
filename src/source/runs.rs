@@ -17,6 +17,8 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
+use crate::delivery::DeliveryLoop;
+
 use crate::model::{
     run_id_in, Agent, AgentState, Millis, Run, RunStage, Snapshot, StageStatus, STAGES,
 };
@@ -44,6 +46,8 @@ pub struct RunDir {
     pub planned: Vec<(String, String)>,
     pub files: Vec<StageFile>,
     pub modified: Millis,
+    /// The `delivery` block of `run.json` (`docs/DELIVERY.md`).
+    pub delivery: Option<crate::delivery::RunDelivery>,
 }
 
 /// Reads run folders, re-reading only files that changed.
@@ -51,6 +55,7 @@ pub struct RunDir {
 pub struct RunReader {
     cache: HashMap<PathBuf, (SystemTime, Option<StageFile>)>,
     runs_json: HashMap<PathBuf, (SystemTime, RunDir)>,
+    loops: HashMap<PathBuf, (SystemTime, Option<DeliveryLoop>)>,
 }
 
 fn millis(t: SystemTime) -> Millis {
@@ -252,11 +257,36 @@ fn parse_run_json(text: &str, dir_name: &str) -> RunDir {
         goal: s(&["goal", "title", "summary"]),
         created,
         planned,
+        delivery: v.get("delivery").and_then(crate::delivery::parse_delivery),
         ..RunDir::default()
     }
 }
 
 impl RunReader {
+    /// The first valid `delivery-loop.json` in the `runs/` folders, re-read
+    /// only when it changes.
+    pub fn read_loop(&mut self, dirs: &[PathBuf]) -> Option<DeliveryLoop> {
+        for runs in dirs {
+            let path = runs.join("delivery-loop.json");
+            let Some(t) = std::fs::metadata(&path).and_then(|m| m.modified()).ok() else {
+                continue;
+            };
+            let parsed = match self.loops.get(&path) {
+                Some((at, l)) if *at == t => l.clone(),
+                _ => {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let l = crate::delivery::parse_loop(&text);
+                    self.loops.insert(path.clone(), (t, l.clone()));
+                    l
+                }
+            };
+            if parsed.is_some() {
+                return parsed;
+            }
+        }
+        None
+    }
+
     pub fn read(&mut self, dirs: &[PathBuf], now: Millis) -> Vec<RunDir> {
         let mut out = Vec::new();
         for runs in dirs {
@@ -516,6 +546,7 @@ fn build_run(d: RunDir, snap: &Snapshot, host: &str) -> Run {
         updated,
         stages,
         lead: lead.map(|l| l.name.clone()),
+        delivery: d.delivery,
     }
 }
 

@@ -635,6 +635,7 @@ fn demo_runs(now: Millis) -> Vec<Run> {
         created: now - age * min,
         updated: now - st.iter().map(|s| s.3).min().unwrap_or(0) * min,
         lead: lead.map(Into::into),
+        delivery: None,
         stages: STAGES
             .iter()
             .zip(st)

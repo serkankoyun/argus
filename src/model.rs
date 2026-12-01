@@ -447,6 +447,10 @@ pub struct Snapshot {
     /// Open items of `tasks/todo.md` files next to the sessions.
     #[serde(default)]
     pub todos: Vec<TodoFile>,
+    /// The delivery loop from a `runs/delivery-loop.json`; the built-in loop
+    /// when none was found (`docs/DELIVERY.md`).
+    #[serde(default)]
+    pub delivery_loop: Option<crate::delivery::DeliveryLoop>,
 }
 
 /// The pipeline stages of a run, in order.
@@ -520,6 +524,9 @@ pub struct Run {
     pub stages: Vec<RunStage>,
     /// Name of the team lead driving it, when one started its agents.
     pub lead: Option<String>,
+    /// Where an orchestrator says the run is in the delivery loop.
+    #[serde(default)]
+    pub delivery: Option<crate::delivery::RunDelivery>,
 }
 
 impl Run {
@@ -723,6 +730,7 @@ impl Snapshot {
             team_labels: self.team_labels.clone(),
             warnings: self.warnings.clone(),
             team_roles: self.team_roles.clone(),
+            delivery_loop: self.delivery_loop.clone(),
             runs: self
                 .runs
                 .iter()
