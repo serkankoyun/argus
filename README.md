@@ -7,7 +7,7 @@ which tool it is running, how much context and money it is burning, and — abov
 **how agents hand off tasks and talk to each other**. Connect to remote machines over SSH
 and see all of your agents, on every host, in one place.
 
-> **Status:** early development — all thirteen views work with the live collector and the demo.
+> **Status:** early development — all fourteen views work with the live collector and the demo.
 > Star the repo to follow along.
 
 ![Argus demo](docs/media/demo-en.gif)
@@ -23,7 +23,7 @@ conversation between your agents.
 
 - **Teams** — the coordinator on top, one card per busy team with its roles (which are at work now) and each agent's task and activity, finished teams on one line, cross-team requests; `t` opens it (`Enter` filters every view to the chosen team). Setups with configured teams start on this view
 - **Backlog** — the work queue, not just the agents: first what waits on you, with how many items each answer unblocks; then per agent what runs now, what is queued (its turn) and what waits and why; and the unassigned pool from `tasks/todo.md`. Every item says what it is, why it waits, on whom, since when and where it comes from; `b` opens it
-- **Thirteen views, one keystroke apart** — switch instantly with `1`–`0`, `t`, `H`, `b` or `tab`; the selected agent follows you
+- **Fourteen views, one keystroke apart** — switch instantly with `1`–`0`, `t`, `H`, `b`, `d` or `tab`; the selected agent follows you
 - **Live agent graph** — messages travel between agents in real time; edge width shows traffic
 - **Gemini consults** — an agent running `agy -p` (Antigravity CLI) shows "Consulting Gemini" with its time and a request to a Gemini node in the graph; the prompt is never stored, and Gemini's tokens and cost show as `?` (not added to the agent's cost)
 - **"Who asks whom for what"** — every open request, who is waiting on whom, and for how long
@@ -62,6 +62,7 @@ conversation between your agents.
 | t | Teams | Coordinator, a card per busy team, cross-team requests |
 | H | History | Finished agents with duration, cost and outcome |
 | b | Backlog | What waits on you first, then per agent NOW / QUEUED / WAITING with the reason and the root of each wait, then the unassigned pool from `tasks/todo.md` |
+| d | Delivery | The delivery loop around the agent stages (request, human gates, test deploy, acceptance, production approval) as boxes with how many runs stand at each, and a run table with step, round and gate decisions; format in [docs/DELIVERY.md](docs/DELIVERY.md) |
 
 ## Install
 
@@ -112,6 +113,7 @@ argus --no-account         # do not read or show the Claude account of any machi
 | `t` / `T` | Open the Teams view (`Enter` filters all views to that team) / cycle the team filter |
 | `s` | Filter all views to one host (cycles); on Fleet, `↑↓` + `Enter` picks a host |
 | `b` | Open the Backlog |
+| `d` | Open the Delivery loop; `↑↓` choose a run (its step is highlighted) |
 | `↑↓` `Enter` (Backlog) | Choose an item (`PgUp` `PgDn` `Home` `End` jump); `Enter` opens its owner's detail |
 | `f` / `H` | Show finished agents in the views / open History (finished agents are hidden by default) |
 | `↑↓` `Enter` (Teams) | Pick a team and open it: every view shows that team; `esc` from any view returns to all teams |

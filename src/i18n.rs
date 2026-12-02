@@ -47,6 +47,14 @@ impl I18n {
         self.format(id, Some(&fa))
     }
 
+    /// Translates `id` with one numeric argument, so plural selection works
+    /// (`{ $n -> [one] run *[other] runs }`).
+    pub fn t_count(&self, id: &str, key: &str, n: usize) -> String {
+        let mut fa = FluentArgs::new();
+        fa.set(key, n);
+        self.format(id, Some(&fa))
+    }
+
     fn format(&self, id: &str, args: Option<&FluentArgs>) -> String {
         for bundle in [&self.bundle, &self.fallback] {
             if let Some(pattern) = bundle.get_message(id).and_then(|m| m.value()) {
@@ -116,6 +124,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn counts_pick_the_plural_form() {
+        let i = I18n::new(Some("en"));
+        assert_eq!(i.t_count("delivery-runs", "n", 1), "1 run");
+        assert_eq!(i.t_count("delivery-runs", "n", 3), "3 runs");
+        assert_eq!(
+            I18n::new(Some("tr")).t_count("delivery-runs", "n", 1),
+            "1 akış"
+        );
     }
 
     #[test]

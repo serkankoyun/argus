@@ -3,6 +3,7 @@
 mod agent;
 mod channel;
 mod common;
+mod delivery;
 mod fleet;
 mod graph;
 mod history;
@@ -51,6 +52,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         View::Teams => teams::draw(frame, body, app),
         View::History => history::draw(frame, body, app),
         View::Queue => queue::draw(frame, body, app),
+        View::Delivery => delivery::draw(frame, body, app),
     }
     draw_footer(frame, footer, app);
 }
@@ -153,6 +155,7 @@ fn tab_titles(app: &App, width: u16) -> Vec<String> {
             10 => "t".to_string(),
             11 => "H".to_string(),
             12 => "b".to_string(),
+            13 => "d".to_string(),
             _ => (i + 1).to_string(),
         })
         .collect();
@@ -241,6 +244,17 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
             label("key-views"),
             key("b"),
             label("key-queue"),
+        ]
+    } else if app.view == View::Delivery {
+        vec![
+            key("↑↓"),
+            label("key-delivery-move"),
+            key("1-0"),
+            label("key-views"),
+            key("b"),
+            label("key-queue"),
+            key("s"),
+            label("key-host"),
         ]
     } else if app.view == View::Teams {
         vec![
@@ -431,15 +445,106 @@ mod tests {
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.view, View::Queue);
         press(&mut app, KeyCode::Tab);
+        assert_eq!(app.view, View::Delivery);
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.view, View::Overview);
         press(&mut app, KeyCode::BackTab);
-        assert_eq!(app.view, View::Queue);
+        assert_eq!(app.view, View::Delivery);
         // Digits still map to the first ten views.
         press(&mut app, KeyCode::Char('0'));
         assert_eq!(app.view, View::Pair);
         app.input = Some(":view backlog".into());
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.view, View::Queue);
+    }
+
+    #[test]
+    fn d_opens_delivery_with_gates_and_runs() {
+        use ratatui::crossterm::event::KeyCode;
+        for lang in ["en", "tr"] {
+            let mut app = app_with(DemoSource::new(lang).poll());
+            app.i18n = I18n::new(Some(lang));
+            press(&mut app, KeyCode::Char('d'));
+            assert_eq!(app.view, View::Delivery);
+            let s = screen(&app, 140, 45);
+            let gate = app.i18n.t_args("delivery-gate", &[("n", "2")]);
+            assert!(s.contains(&gate), "{lang}:\n{s}");
+            // The run waiting at the acceptance gate, round 2, with its gate marks.
+            let first = s
+                .lines()
+                .find(|l| l.contains("R-20261113-1400"))
+                .unwrap_or_default();
+            assert!(first.contains(" 2 "), "{first}");
+            assert!(first.contains("1✓") && first.contains("2◐"), "{first}");
+            // j moves the selection; narrow and tiny screens do not panic.
+            press(&mut app, KeyCode::Char('j'));
+            assert_eq!(app.delivery_sel, 1);
+            for (w, h) in [(30u16, 20u16), (60, 12), (8, 4)] {
+                screen(&app, w, h);
+            }
+        }
+        // With no delivery blocks, steps only those reach are not connected.
+        let mut snap = DemoSource::new("en").poll();
+        snap.runs.retain(|r| r.delivery.is_none());
+        let mut app = app_with(snap);
+        app.view = View::Delivery;
+        let s = screen(&app, 140, 45);
+        assert!(s.contains(&app.i18n.t("delivery-not-connected")), "{s}");
+    }
+
+    #[test]
+    fn delivery_fits_80x24() {
+        use ratatui::crossterm::event::KeyCode;
+        for lang in ["en", "tr"] {
+            let mut app = app_with(DemoSource::new(lang).poll());
+            app.i18n = I18n::new(Some(lang));
+            press(&mut app, KeyCode::Char('d'));
+            let lp = delivery::active_loop(&app);
+            let runs = delivery::placed_runs(&lp, &app.snapshot.runs);
+            for sel in [0, runs.len() - 1] {
+                app.delivery_sel = sel;
+                let s = screen(&app, 80, 24);
+                // Every step, gates included, is on screen.
+                for (idx, step) in lp.steps.iter().enumerate() {
+                    let gate = step.gate.map(|g| format!("[{g}] ")).unwrap_or_default();
+                    let label: String = delivery::step_label(&app.i18n, step)
+                        .chars()
+                        .take(4)
+                        .collect();
+                    let want = format!("{:>2} {gate}{label}", idx + 1);
+                    assert!(
+                        s.contains(&want),
+                        "{lang}: {want:?}
+{s}"
+                    );
+                }
+                // The legend has its own line, below the last step row.
+                let loops = app.i18n.t("delivery-loops");
+                let legend = s
+                    .lines()
+                    .position(|l| l.contains(&format!("{loops}:")))
+                    .unwrap();
+                let last_step = s
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, l)| l.contains("16 "))
+                    .map(|(n, _)| n)
+                    .last()
+                    .unwrap();
+                assert!(
+                    legend > last_step,
+                    "{lang}
+{s}"
+                );
+                // The selected run is visible in the table.
+                let id: String = runs[sel].0.id.chars().take(15).collect();
+                assert!(
+                    s.contains(&id),
+                    "{lang} sel {sel}: {id}
+{s}"
+                );
+            }
+        }
     }
 
     #[test]
