@@ -18,6 +18,11 @@ screens in tmux, compare with the coordinator, then ship).
 - **Every problem the maintainer or a user hits is written down** once solved: user-facing
   fixes in `docs/INSTALL.md` → Troubleshooting (symptom first, then steps), developer lessons
   in "Lessons learned" below.
+- **The repository is public**: code, tests, fixtures, docs, locales, demo data, commit
+  messages and branch names use generic, synthetic values (`demo`, `example`, `Acme`) — no
+  company, customer, person or internal project names and no personal home folders.
+  `tests/leak.rs` checks tracked text; set `ARGUS_LEAK_WORDS` (comma-separated, kept on your
+  machine, never in the repo) to also check your private words.
 - Keep the classic terminal aesthetic of the design mockups: no emoji, ratatui borders,
   braille/box characters, the shared palette in `src/ui/common.rs`.
 
@@ -70,6 +75,9 @@ The maintainer opted in to automatic releases (Nov 14, 2026):
   while sessions `cd` into subprojects, and teammates may run inside the lead's process. An
   exact cwd match marked live sessions finished, and hiding finished agents then emptied
   the views. Real data never looks like the demo: test with nested folders.
+- **Test data leaks**: test strings copied from a live session (agent names, team codes, task
+  text) carried private project words into the public repo. Write synthetic values from the
+  start; `tests/leak.rs` (with `ARGUS_LEAK_WORDS`) catches what slips through.
 - **GitHub releases API**: `/releases/latest` ignores pre-releases; use `/releases?per_page=1`.
 - **Release packaging**: build archives in `dist/` and upload `dist/*` only; staging folder names
   contain dots and globbing `argus-*.*` picked them up.

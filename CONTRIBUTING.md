@@ -14,6 +14,10 @@ cargo clippy --all-targets -- -D warnings
 
 CI runs the same checks on Linux, macOS and Windows for every pull request.
 
+The repository is public: use synthetic values (`demo`, `example`) in tests, fixtures and
+docs. `tests/leak.rs` rejects personal home folders in tracked text; with
+`ARGUS_LEAK_WORDS=word1,word2` (kept on your machine) it also rejects those words.
+
 ## Project layout
 
 ```

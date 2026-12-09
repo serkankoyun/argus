@@ -522,19 +522,21 @@ mod tests {
     #[test]
     fn spawn_events_name_subagents() {
         let mut log = EventLog::default();
-        log.record(&parse(r#"{"ts":5,"event":"PostToolUse","sid":"s","tool":"Agent","spawnedAgentId":"a1","agentName":"qa-provizyon-x"}"#).unwrap());
+        log.record(&parse(r#"{"ts":5,"event":"PostToolUse","sid":"s","tool":"Agent","spawnedAgentId":"a1","agentName":"qa-billing-x"}"#).unwrap());
         log.record(
-            &parse(r#"{"ts":6,"event":"PostToolUse","sid":"s","agentId":"a2","team":"kurum-agi"}"#)
-                .unwrap(),
+            &parse(
+                r#"{"ts":6,"event":"PostToolUse","sid":"s","agentId":"a2","team":"partner-net"}"#,
+            )
+            .unwrap(),
         );
-        assert_eq!(log.identities["s/a1"].0, "qa-provizyon-x");
+        assert_eq!(log.identities["s/a1"].0, "qa-billing-x");
         // agent-orchestra's log, Nov 14: the run id moved to "run", its separator stayed.
-        log.record(&parse(r#"{"v":1,"ts":"2026-11-14T16:54:52.915Z","event":"PostToolUse","sid":"s","tool":"Agent","run":"R-20261114-1515-kabuk-tasarim-kurulum-si","agentName":"qa-kabuk-tasarim-kurulum-sihirbazi","desc":"· Kurulum sihirbazı ve Baş Yönetici panosu bağımsız QA","spawnedAgentId":"ae4b9c"}"#).unwrap());
+        log.record(&parse(r#"{"v":1,"ts":"2026-11-14T16:54:52.915Z","event":"PostToolUse","sid":"s","tool":"Agent","run":"R-20261114-1515-kabuk-tasarim-kurulum-si","agentName":"qa-kabuk-tasarim-kurulum-sihirbazi","desc":"· Kurulum sihirbazı ve yönetim panosu bağımsız QA","spawnedAgentId":"ae4b9c"}"#).unwrap());
         assert_eq!(
             log.identities["s/ae4b9c"].2,
-            "Kurulum sihirbazı ve Baş Yönetici panosu bağımsız QA"
+            "Kurulum sihirbazı ve yönetim panosu bağımsız QA"
         );
-        assert_eq!(log.identities["s/a2"].1, "kurum-agi");
+        assert_eq!(log.identities["s/a2"].1, "partner-net");
         assert!(log.sessions.contains_key("s"));
     }
 

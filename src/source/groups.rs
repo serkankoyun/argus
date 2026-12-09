@@ -519,11 +519,11 @@ mod tests {
             "gelistirici-karar-kural-liste-alimi",
             "qa-karar-kural-liste-alimi",
             "testci-karar-kural-kanal-esitligi",
-            "gelistirici-provizyon-dis-kurum",
-            "testci-provizyon-dis-kurum",
-            "qa-provizyon-dis-kurum",
-            "analist-kurum-agi-provider",
-            "mimar-kurum-agi-network-adr",
+            "gelistirici-billing-ext-partner",
+            "testci-billing-ext-partner",
+            "qa-billing-ext-partner",
+            "analist-partner-net-provider",
+            "mimar-partner-net-network-adr",
             "analist-tibbi-listeler-demo",
             "mimar-tibbi-listeler-yukleme",
             "Claimer#1b4b",
@@ -534,11 +534,8 @@ mod tests {
         let teams = strings(v.get("teams"));
         assert!(teams.contains(&"karar-kural".to_string()), "{teams:?}");
         // One job only: not enough evidence for a team.
-        assert!(
-            !teams.iter().any(|t| t.starts_with("provizyon")),
-            "{teams:?}"
-        );
-        assert!(teams.contains(&"kurum-agi".to_string()), "{teams:?}");
+        assert!(!teams.iter().any(|t| t.starts_with("billing")), "{teams:?}");
+        assert!(teams.contains(&"partner-net".to_string()), "{teams:?}");
         assert!(strings(v.get("strip")).contains(&"qa-".to_string()));
         let r = Rules::from_value(&v);
         assert_eq!(
@@ -592,10 +589,10 @@ mod tests {
 
     #[test]
     fn suggestions_never_drop_existing_rules() {
-        let existing = json!({"strip": ["qa-"], "teams": ["kabuk-tasarim"], "aliases": {"ag": "kurum-agi"}, "labels": {"x": "X"}});
-        let suggestion = json!({"strip": ["qa-", "mimar-"], "teams": ["kabuk-tasarim-kurulum", "ag-network", "tazminat"], "short_names": true});
+        let existing = json!({"strip": ["qa-"], "teams": ["kabuk-tasarim"], "aliases": {"ag": "partner-net"}, "labels": {"x": "X"}});
+        let suggestion = json!({"strip": ["qa-", "mimar-"], "teams": ["kabuk-tasarim-kurulum", "ag-network", "reports"], "short_names": true});
         let m = Rules::merge_suggestion(&existing, &suggestion);
-        assert_eq!(strings(m.get("teams")), vec!["kabuk-tasarim", "tazminat"]);
+        assert_eq!(strings(m.get("teams")), vec!["kabuk-tasarim", "reports"]);
         assert_eq!(strings(m.get("strip")), vec!["qa-", "mimar-"]);
         assert_eq!(m["labels"]["x"], "X");
         assert_eq!(m["short_names"], true);
@@ -605,23 +602,23 @@ mod tests {
     fn longest_code_after_role_prefix() {
         let r = Rules::from_value(&json!({
             "strip": ["gelistirici-", "qa-"],
-            "teams": ["karar", "karar-kural", {"code": "provizyon"}],
+            "teams": ["karar", "karar-kural", {"code": "billing"}],
             "default": "ekipsiz"
         }));
         assert_eq!(
             r.team_of("gelistirici-karar-kural-is1").as_deref(),
             Some("karar-kural")
         );
-        assert_eq!(r.team_of("qa-provizyon-demo").as_deref(), Some("provizyon"));
+        assert_eq!(r.team_of("qa-billing-demo").as_deref(), Some("billing"));
         assert_eq!(r.team_of("analist-1").as_deref(), Some("ekipsiz"));
         let r = Rules::from_value(&json!({
             "strip": ["qa-"],
-            "teams": ["kurum-agi"],
-            "aliases": {"ag": "kurum-agi"}
+            "teams": ["partner-net"],
+            "aliases": {"ag": "partner-net"}
         }));
         assert_eq!(
             r.team_of("qa-ag-muzakere-demo").as_deref(),
-            Some("kurum-agi")
+            Some("partner-net")
         );
         assert_eq!(r.team_of("qa-agent-x"), None);
         let r = Rules::from_value(&json!({
