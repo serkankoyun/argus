@@ -35,6 +35,7 @@ each other**. It brings agents running on different machines into a single scree
 | Remote todo.md | tasks/todo.md is read locally by default (`--no-todos` turns it off); remote collectors send it only with `--remote-todos` (`argus collect --todos`), and frames that carry it unasked are dropped, because titles may hold personal data |
 | Model label | Lists show a short model (`claude-opus-5-5` → `opus-5.5`, date suffix and `[1m]` dropped, `?` when unknown) from one helper (`short_model` in `src/ui/common.rs`). Overview shows MODEL only while agent names keep 10 columns and hides HOST with a single host; Room cards add it to the host title only when it fits |
 | Claude account | Each `Host` carries an optional `account` (organization, plan, masked email) read from `oauthAccount` in `.claude.json` (`<claude dir>/.claude.json`; `~/.claude.json` only as a fallback for the default `~/.claude`), checked at most once a minute and parsed only on change. The email is personal data: it is masked at the source (`s***@example.com`), also inside the organization name of personal accounts, so the raw address never enters a snapshot, `argus snapshot`, logs or SSH; a typed struct deserializes only organizationName, organizationType and emailAddress (other fields, tokens included, are skipped); the receiving side masks frames again before storing them. Shown by default (the maintainer asked for it) and turned off with `--no-account`, which also reaches remote collectors (`argus collect --no-account`) and `:connect` hosts. Additive field, protocol stays 1 |
+| Intel view | `i` shows the orchestrator's intel summary read only. Source: the versioned, network-free `orchestra intel summary --json` (v1) run by a background worker (fixed argv, no shell, one fetch at a time, 60 s interval with a 30 s floor, 5 s timeout, 256 KiB stdout, stdin and stderr closed); rejected: the dashboard HTTP API (absent when the dashboard is down), internal digest files and several commands. The summary is untrusted: lenient parsing (unknown fields ignored) but capped lists, strict ids (invalid items dropped and counted), every text through `safe_text` (control, escape, bidi, invisible) and one severity normalizer (`Severity::parse`, Turkish or English). A failed fetch keeps the last summary and records only a code. Stale after 30 minutes or with a broken ledger. Critical alarms of the last 24 h show in Fleet and as a header chip; a broken ledger is a red Fleet line. On by default locally (`--no-intel`), remote only with `--remote-intel` (a collector sends each new summary once, the receiver caches it and cleans it again); `argus snapshot` only with `--intel`. Several hosts: one summary (with data, newest, local on a tie). `F12` stays History. The contract belongs to the orchestrator; additive field, protocol stays 1 |
 | Aesthetic | Dark theme, monospace, ratatui bordered panes, braille lines, no cartoons |
 
 ## Screens (10)
@@ -57,7 +58,7 @@ Design mockups (private canvas, owner only): https://claude.ai/artifact/7QZw7PkM
 
 Also: **Teams** (`t`), **History** (`H`) and **Backlog** (`b`) — queued and waiting work per
 agent with the reason and root of each wait, what waits on the user, and the unassigned pool
-from `tasks/todo.md`.
+from `tasks/todo.md` — and **Intel** (`i`), the orchestrator's intel summary (read only).
 
 Switching: `1`–`0`, `tab`, `:view <name>`. The selected agent and time cursor carry over between views.
 Agent messages and "now" descriptions are shown in the user's language.
@@ -126,6 +127,9 @@ v0.1.33 adds the Backlog view (`b`): Agent Teams tasks, run stages, open request
 
 v0.1.34 shows a short model label in the agent lists and each machine's Claude account
 (organization, plan, masked email) in Fleet and Overview; `--no-account` turns it off.
+
+Unreleased: the Intel view (`i`) with the orchestrator's intel summary; critical alarms in
+Fleet and the header; `--no-intel`, `--remote-intel`, `argus snapshot --intel`.
 
 Next: replay/scrubbing of past sessions, per-team budgets and metrics, winget, config file for hosts,
 richer Agent Teams support (task files, teammate names) once verified on real data.

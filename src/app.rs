@@ -25,10 +25,11 @@ pub enum View {
     Teams,
     History,
     Queue,
+    Intel,
 }
 
 impl View {
-    pub const ALL: [View; 13] = [
+    pub const ALL: [View; 14] = [
         View::Overview,
         View::Sequence,
         View::AgentDetail,
@@ -42,6 +43,7 @@ impl View {
         View::Teams,
         View::History,
         View::Queue,
+        View::Intel,
     ];
 
     /// Fluent message id for the view's name.
@@ -60,6 +62,7 @@ impl View {
             View::Teams => "view-teams",
             View::History => "view-history",
             View::Queue => "view-queue",
+            View::Intel => "view-intel",
         }
     }
 
@@ -116,6 +119,18 @@ pub struct App {
     pub todos_enabled: bool,
     /// Whether this machine fetches the intel summary (off with `--no-intel`).
     pub intel_enabled: bool,
+    /// Name of the Intel tab from `ARGUS_INTEL_TITLE` (see [`intel_title`]).
+    pub intel_title: Option<String>,
+}
+
+/// Longest custom Intel tab name.
+pub const MAX_INTEL_TITLE: usize = 16;
+
+/// The Intel tab name from `ARGUS_INTEL_TITLE`: cleaned like any outside
+/// text and at most [`MAX_INTEL_TITLE`] characters; `None` when empty.
+pub fn intel_title(raw: Option<&str>) -> Option<String> {
+    let t = crate::source::text::safe_text(raw?, MAX_INTEL_TITLE);
+    (!t.is_empty()).then_some(t)
 }
 
 /// Time windows of the Lanes view, in ms (cycled with `z`).
@@ -152,6 +167,15 @@ impl App {
             queue_sel: None,
             todos_enabled: true,
             intel_enabled: true,
+            intel_title: None,
+        }
+    }
+
+    /// Display name of a view (the Intel tab may be renamed).
+    pub fn view_name(&self, v: View) -> String {
+        match (&self.intel_title, v) {
+            (Some(t), View::Intel) => t.clone(),
+            _ => self.i18n.t(v.key()),
         }
     }
 
@@ -544,8 +568,9 @@ impl App {
             }
             "view" | "görünüm" => {
                 let target = View::ALL.iter().position(|v| {
-                    let name = self.i18n.t(v.key()).to_lowercase();
+                    let name = self.view_name(*v).to_lowercase();
                     name == rest.to_lowercase()
+                        || self.i18n.t(v.key()).to_lowercase() == rest.to_lowercase()
                         || format!("{:?}", v).to_lowercase() == rest.to_lowercase()
                 });
                 let idx = target.or_else(|| {
@@ -630,6 +655,7 @@ impl App {
             }
             KeyCode::Char('H') => self.view = View::History,
             KeyCode::Char('b') => self.view = View::Queue,
+            KeyCode::Char('i') => self.view = View::Intel,
             KeyCode::F(12) => self.view = View::History,
             KeyCode::Char('T') => self.cycle_team(),
             KeyCode::Char('g') => self.group_by_team = !self.group_by_team,

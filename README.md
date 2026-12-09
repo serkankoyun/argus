@@ -23,7 +23,7 @@ conversation between your agents.
 
 - **Teams** — the coordinator on top, one card per busy team with its roles (which are at work now) and each agent's task and activity, finished teams on one line, cross-team requests; `t` opens it (`Enter` filters every view to the chosen team). Setups with configured teams start on this view
 - **Backlog** — the work queue, not just the agents: first what waits on you, with how many items each answer unblocks; then per agent what runs now, what is queued (its turn) and what waits and why; and the unassigned pool from `tasks/todo.md`. Every item says what it is, why it waits, on whom, since when and where it comes from; `b` opens it
-- **Thirteen views, one keystroke apart** — switch instantly with `1`–`0`, `t`, `H`, `b` or `tab`; the selected agent follows you
+- **Fourteen views, one keystroke apart** — switch instantly with `1`–`0`, `t`, `H`, `b`, `i` or `tab`; the selected agent follows you
 - **Live agent graph** — messages travel between agents in real time; edge width shows traffic
 - **"Who asks whom for what"** — every open request, who is waiting on whom, and for how long
 - **Full metrics** — tokens, cache hits, context window, cost, throughput, tool calls, files touched
@@ -62,6 +62,7 @@ conversation between your agents.
 | t | Teams | Coordinator, a card per busy team, cross-team requests |
 | H | History | Finished agents with duration, cost and outcome |
 | b | Backlog | What waits on you first, then per agent NOW / QUEUED / WAITING with the reason and the root of each wait, then the unassigned pool from `tasks/todo.md` |
+| i | Intel | The orchestrator's intel summary, read only: open findings (most severe first), K1/K2 and the day's numbers, decisions waiting, readiness checks, radar and the last 24 h of alarms; marked stale after 30 minutes or with a broken audit ledger |
 
 ## Install
 
@@ -113,6 +114,7 @@ argus --no-intel           # do not run the orchestrator's intel summary command
 | `t` / `T` | Open the Teams view (`Enter` filters all views to that team) / cycle the team filter |
 | `s` | Filter all views to one host (cycles); on Fleet, `↑↓` + `Enter` picks a host |
 | `b` | Open the Backlog |
+| `i` | Open the Intel view (also `:view intel`; `ARGUS_INTEL_TITLE` renames the tab) |
 | `↑↓` `Enter` (Backlog) | Choose an item (`PgUp` `PgDn` `Home` `End` jump); `Enter` opens its owner's detail |
 | `f` / `H` | Show finished agents in the views / open History (finished agents are hidden by default) |
 | `↑↓` `Enter` (Teams) | Pick a team and open it: every view shows that team; `esc` from any view returns to all teams |

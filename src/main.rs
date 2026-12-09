@@ -235,6 +235,7 @@ fn main() -> Result<()> {
     app.debug_keys = cli.debug_keys;
     app.todos_enabled = cli.demo || !cli.no_todos;
     app.intel_enabled = cli.demo || !cli.no_intel;
+    app.intel_title = app::intel_title(std::env::var("ARGUS_INTEL_TITLE").ok().as_deref());
 
     let mut terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableMouseCapture);

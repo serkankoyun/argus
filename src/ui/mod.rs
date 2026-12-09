@@ -6,6 +6,7 @@ mod common;
 mod fleet;
 mod graph;
 mod history;
+mod intel;
 mod lanes;
 mod layout;
 mod overview;
@@ -51,6 +52,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         View::Teams => teams::draw(frame, body, app),
         View::History => history::draw(frame, body, app),
         View::Queue => queue::draw(frame, body, app),
+        View::Intel => intel::draw(frame, body, app),
     }
     draw_footer(frame, footer, app);
 }
@@ -153,10 +155,11 @@ fn tab_titles(app: &App, width: u16) -> Vec<String> {
             10 => "t".to_string(),
             11 => "H".to_string(),
             12 => "b".to_string(),
+            13 => "i".to_string(),
             _ => (i + 1).to_string(),
         })
         .collect();
-    let names: Vec<String> = View::ALL.iter().map(|v| app.i18n.t(v.key())).collect();
+    let names: Vec<String> = View::ALL.iter().map(|v| app.view_name(*v)).collect();
     let keep = |i: usize| i == app.view.index() || View::ALL[i] == View::Queue;
     let titles = |cap: Option<usize>| -> Vec<String> {
         keys.iter()
@@ -431,9 +434,11 @@ mod tests {
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.view, View::Queue);
         press(&mut app, KeyCode::Tab);
+        assert_eq!(app.view, View::Intel);
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.view, View::Overview);
         press(&mut app, KeyCode::BackTab);
-        assert_eq!(app.view, View::Queue);
+        assert_eq!(app.view, View::Intel);
         // Digits still map to the first ten views.
         press(&mut app, KeyCode::Char('0'));
         assert_eq!(app.view, View::Pair);

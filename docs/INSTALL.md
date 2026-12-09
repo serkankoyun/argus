@@ -418,6 +418,18 @@ then every 60 seconds in the background.
   must be plain (`A-Z a-z 0-9 . _ : -`, up to 64 characters) or the item is dropped and
   counted, and every text is cut and cleaned of control, escape, bidi and invisible
   characters before it reaches the screen. Radar links are not kept.
+- **The Intel view (`i`, `:view intel`, `tab` or a click on its tab):** a header with the
+  host, how long ago the summary was made and its tags (`shadow`, `stopped`, `stale`,
+  `ledger broken`, `truncated`, items left out); one line with open findings, opened and
+  closed in the window, K1 (share of rejected verdicts against its target), K2, false
+  positives (FP), actions and the inbox; then the open findings (most severe first, then the
+  most recent), decisions waiting, the readiness checks (R0–R6, failing ones with their code),
+  the alarms of the last 24 hours and the radar. From 100 columns the sections sit in two
+  columns. A value the summary does not carry shows as `—`. The summary counts as **stale**
+  when its freshness mark is more than 30 minutes old or its audit ledger is broken. It is
+  read only: Argus never writes back. `F12` stays History.
+- **Tab name:** `ARGUS_INTEL_TITLE` renames the tab on this machine (up to 16 characters,
+  cleaned like any outside text), for example `ARGUS_INTEL_TITLE=Ops argus`.
 - **Off switch:** `argus --no-intel` never runs the command. `argus snapshot` leaves the
   summary out unless you add `argus snapshot --intel` (one fetch, then printed; with
   `--remote-intel` remote summaries count too). Remote machines send theirs only with

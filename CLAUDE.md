@@ -100,4 +100,5 @@ The maintainer opted in to automatic releases (Nov 14, 2026):
 - `src/model.rs` — `Snapshot`, `Agent`, `Message`, `ToolCall`, `Task`, `Host`, `Metrics`,
   `IntelFeed`/`Intel`, `Severity` (`Severity::parse` is the only reader of severity text)
 - `src/queue.rs` — the Backlog model (`queue::build(&Snapshot)`, pure, no ratatui)
-- `src/app.rs` — state, views, keys; `src/ui/` — one module per view
+- `src/app.rs` — state, views, keys; `src/ui/` — one module per view (`ui/intel.rs` is the
+  Intel view; custom-drawn with `put`/`putn`)
