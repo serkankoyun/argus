@@ -43,8 +43,8 @@ conversation between your agents.
 | ![Room](docs/media/room-en.png) | ![Lanes](docs/media/lanes-en.png) |
 | **Task map** | **Pair** |
 | ![Task map](docs/media/taskmap-en.png) | ![Pair](docs/media/pair-en.png) |
-| **Backlog** | |
-| ![Backlog](docs/media/queue-en.png) | |
+| **Backlog** | **Intel** |
+| ![Backlog](docs/media/queue-en.png) | ![Intel](docs/media/intel-en.png) |
 
 
 | # | View | What it shows |

@@ -912,4 +912,48 @@ mod tests {
         let s = screen(&a, 187, 40);
         assert!(!s.contains("intel:") && !s.lines().next().unwrap().contains("critical"));
     }
+
+    /// The demo summary is synthetic, already clean, and every screen agrees
+    /// on its critical alarms: header chip, Fleet lines and Intel rows.
+    #[test]
+    fn demo_intel_is_clean_and_consistent_across_screens() {
+        use crate::source::Source;
+        for lang in ["en", "tr"] {
+            let snap = crate::source::demo::DemoSource::new(lang).poll();
+            let feed = snap.intel.clone().expect("demo intel");
+            let data = feed.data.clone().unwrap();
+            let mut again = data.clone();
+            crate::source::intel::clean(&mut again);
+            assert_eq!(again, data, "{lang}: clean is a no-op on demo data");
+            assert_eq!(data.dropped, 0);
+            let mut a = app(Some(feed), lang, 0);
+            a.now = data.generated_at + 60_000;
+            let critical = critical_alarms(&data, a.now);
+            assert_eq!(critical.len(), 1);
+            let rule = critical[0].rule.as_str();
+            let chip = a.i18n.t_args("header-intel-critical", &[("n", "1")]);
+            let fleet_line = a.i18n.t_args("alert-intel-critical", &[("rule", rule)]);
+            let sev = a.i18n.t("sev-critical");
+            let at = clock(critical[0].at);
+            for view in [View::Fleet, View::Intel, View::Overview] {
+                a.view = view;
+                let s = screen(&a, 200, 50);
+                assert!(s.lines().next().unwrap().contains(&chip), "{lang} {view:?}");
+                match view {
+                    View::Fleet => {
+                        assert!(s.contains(&fleet_line) && s.contains(&at), "{lang}:\n{s}")
+                    }
+                    View::Intel => {
+                        let row = s
+                            .lines()
+                            .find(|l| l.contains(&at))
+                            .unwrap_or_else(|| panic!("{lang}:\n{s}"));
+                        assert!(row.contains(&sev) && row.contains(rule), "{row}");
+                        assert!(!s.contains(&format!("[{}]", a.i18n.t("tag-stale"))));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
 }
