@@ -2054,8 +2054,8 @@ mod tests {
 
     #[test]
     fn liveness_and_message_settling() {
-        let live = vec![PathBuf::from("/home/me/work/Claimer")];
-        assert!(is_alive("/home/me/work/Claimer/platform", &live));
+        let live = vec![PathBuf::from("/home/me/work/Acme")];
+        assert!(is_alive("/home/me/work/Acme/platform", &live));
         assert!(!is_alive("/home/me/work/Other", &live));
         assert!(!is_alive("/home/me/x", &[PathBuf::from("/home/me")]));
         let msg = |ts, from: &str, to: &str| Message {

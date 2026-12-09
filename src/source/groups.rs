@@ -526,7 +526,7 @@ mod tests {
             "mimar-partner-net-network-adr",
             "analist-tibbi-listeler-demo",
             "mimar-tibbi-listeler-yukleme",
-            "Claimer#1b4b",
+            "Acme#1b4b",
         ]
         .map(String::from)
         .to_vec();
@@ -542,7 +542,7 @@ mod tests {
             r.team_of("qa-karar-kural-yeni-is").as_deref(),
             Some("karar-kural")
         );
-        assert!(infer(&["Claimer#1b4b".to_string()], "x").is_none());
+        assert!(infer(&["Acme#1b4b".to_string()], "x").is_none());
     }
 
     /// Live, 19:13: the user's own session in the home folder started three
@@ -564,13 +564,9 @@ mod tests {
         };
         let mut snap = Snapshot {
             agents: vec![
-                ag("claimer", "Claimer#1b4b", None),
-                ag(
-                    "claimer/a1",
-                    "gelistirici-kabuk-tasarim-gezinme",
-                    Some("claimer"),
-                ),
-                ag("home", "cgm#e119", None),
+                ag("acme", "Acme#1b4b", None),
+                ag("acme/a1", "gelistirici-kabuk-tasarim-gezinme", Some("acme")),
+                ag("home", "dev#e119", None),
                 ag(
                     "home/a2",
                     "analist-hekim-verisi-kamu-kaynaklari",
@@ -580,9 +576,9 @@ mod tests {
             ..Snapshot::default()
         };
         r.apply(&mut snap);
-        assert_eq!(snap.agents[0].name, "Koordinatör (CTO) · Claimer");
+        assert_eq!(snap.agents[0].name, "Koordinatör (CTO) · Acme");
         assert!(snap.agents[0].coordinator);
-        assert_eq!(snap.agents[2].name, "cgm#e119");
+        assert_eq!(snap.agents[2].name, "dev#e119");
         assert!(!snap.agents[2].coordinator);
         assert_eq!(snap.agents[3].team.as_deref(), Some("ekipsiz"));
     }
