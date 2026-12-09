@@ -71,6 +71,23 @@ jobs:
           jq -e '.todos[0].items[0].title == "synthetic item"' local.json
           ./target/release/argus --claude-dir tests/fixtures/claude --no-todos snapshot --todos --wait 0 > off.json
           jq -e '(.todos // []) | length == 0' off.json
+      - name: Intel summary is opt-in, local and remote
+        run: |
+          # A stand-in orchestrator that prints the synthetic fixture.
+          printf '#!/bin/sh\ncat "%s"\n' "$PWD/tests/fixtures/intel/summary-v1.json" > /tmp/orchestra
+          chmod +x /tmp/orchestra
+          export ARGUS_INTEL_CMD=/tmp/orchestra
+          ./target/release/argus --claude-dir tests/fixtures/claude snapshot --wait 0 > i0.json
+          jq -e 'has("intel") | not' i0.json
+          ./target/release/argus --claude-dir tests/fixtures/claude snapshot --intel --wait 0 > i1.json
+          jq -e '.intel.error == null and (.intel.data.open | length == 4)' i1.json
+          jq -e '.intel.data.open[0].severity == "Critical"' i1.json
+          ./target/release/argus --claude-dir tests/fixtures/claude --no-intel snapshot --intel --wait 0 > i2.json
+          jq -e 'has("intel") | not' i2.json
+          ARGUS_INTEL_CMD=relative/orchestra ./target/release/argus --claude-dir tests/fixtures/claude snapshot --intel --wait 0 > i3.json
+          jq -e '.intel.error == "cmd-invalid" and .intel.data == null' i3.json
+          # The remote collector finds it in ~/.local/bin (SSH shells get no ARGUS_INTEL_CMD).
+          mkdir -p ~/.local/bin && cp /tmp/orchestra ~/.local/bin/orchestra
       - name: Remote host over SSH (auto-installs argus)
         run: |
           ./target/release/argus --host localhost --no-local snapshot --wait 20 > remote.json
@@ -82,6 +99,10 @@ jobs:
           jq -e '(.todos // []) | length == 0' remote.json
           ./target/release/argus --host localhost --no-local --remote-todos snapshot --todos --wait 20 > remote-todos.json
           jq -e '.todos[0].items[0].title == "synthetic item"' remote-todos.json
+          # So does the intel summary.
+          jq -e 'has("intel") | not' remote.json
+          ./target/release/argus --host localhost --no-local --remote-intel snapshot --intel --wait 20 > remote-intel.json
+          jq -e '.intel.data.open | length == 4' remote-intel.json
       - name: Remote host on another platform (server downloads its own build)
         run: |
           rm -rf ~/.cache/argus
