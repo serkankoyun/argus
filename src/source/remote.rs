@@ -546,6 +546,8 @@ pub fn once_per_fetch(snap: &mut Snapshot, sent: &mut Option<u64>) {
 }
 
 #[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

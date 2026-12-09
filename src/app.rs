@@ -705,3 +705,6 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod title_tests;

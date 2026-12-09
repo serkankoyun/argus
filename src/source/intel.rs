@@ -681,6 +681,8 @@ pub fn next_feed(
 }
 
 #[cfg(test)]
+mod attack_tests;
+#[cfg(test)]
 mod tests {
     use std::path::Path;
 

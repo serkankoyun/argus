@@ -957,3 +957,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod attack_tests;

@@ -134,6 +134,8 @@ impl Source for MultiSource {
 }
 
 #[cfg(test)]
+mod pick_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

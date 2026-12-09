@@ -146,14 +146,37 @@ fn word_hits(name: &str, text: &str, words: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn leak_words() -> Option<Vec<String>> {
-    let raw = std::env::var("ARGUS_LEAK_WORDS").ok()?;
-    let words: Vec<String> = raw
+/// The words to look for, from the raw variable value: folded, empty entries
+/// dropped (an empty word would match every line); `None` when none are left.
+fn parse_words(raw: Option<&str>) -> Option<Vec<String>> {
+    let words: Vec<String> = raw?
         .split(',')
         .map(|w| fold(w.trim()))
         .filter(|w| !w.is_empty())
         .collect();
     (!words.is_empty()).then_some(words)
+}
+
+fn leak_words() -> Option<Vec<String>> {
+    parse_words(std::env::var("ARGUS_LEAK_WORDS").ok().as_deref())
+}
+
+/// Every hit (`file:line`) in `files` (name, text): home folders always, the
+/// words only when there are some.
+fn scan(files: &[(String, String)], words: Option<&[String]>) -> Vec<String> {
+    let mut hits = Vec::new();
+    for (name, t) in files {
+        hits.extend(home_hits(name, t));
+        if let Some(w) = words {
+            hits.extend(word_hits(name, t, w));
+        }
+    }
+    hits
+}
+
+/// The failure text: places only, never the text that matched.
+fn failure(hits: &[String]) -> String {
+    format!("private names at:\n{}", hits.join("\n"))
 }
 
 #[test]
@@ -162,19 +185,16 @@ fn tracked_text_has_no_private_names() {
     if words.is_none() {
         eprintln!("warning: ARGUS_LEAK_WORDS is not set; only the home-folder check runs");
     }
-    let mut hits = Vec::new();
-    let mut scanned = 0;
+    let mut files_text = Vec::new();
     for p in files() {
-        let Some(t) = text(&p) else { continue };
-        scanned += 1;
-        let name = rel(&p);
-        hits.extend(home_hits(&name, &t));
-        if let Some(w) = &words {
-            hits.extend(word_hits(&name, &t, w));
+        if let Some(t) = text(&p) {
+            files_text.push((rel(&p), t));
         }
     }
+    let scanned = files_text.len();
+    let hits = scan(&files_text, words.as_deref());
     assert!(scanned > 20, "scanned only {scanned} files");
-    assert!(hits.is_empty(), "private names at:\n{}", hits.join("\n"));
+    assert!(hits.is_empty(), "{}", failure(&hits));
 }
 
 #[test]
@@ -217,4 +237,55 @@ fn leak_rules_catch_and_spare() {
     assert!(wrong.is_empty(), "misjudged: {wrong:?}");
     // The failure names the place, never the word.
     assert_eq!(word_hits("a.md", "x\nACME", &words), vec!["a.md:2"]);
+}
+
+/// The scan as a whole: a home folder outside the allowed list is found with
+/// no variable set, the variable adds the word check, the report names places
+/// only, and an unset or empty variable skips the word check instead of
+/// failing or matching everything. Test lines are built at run time.
+#[test]
+fn leak_scan_end_to_end() {
+    let home = |rest: &str| ["/ho", "me/", rest].concat();
+    let secret = "Zebracorp";
+    let files = vec![
+        (
+            "clean.md".to_string(),
+            "fine\nBIN=".to_string() + &home("me/x"),
+        ),
+        (
+            "home.md".to_string(),
+            format!("ok\nsee {}\n", home("alice/notes")),
+        ),
+        (
+            "word.md".to_string(),
+            format!("a\nb\nthe {} plan\n", secret.to_uppercase()),
+        ),
+    ];
+    // No variable: only the home-folder hit, and the word file passes.
+    let none = parse_words(None);
+    assert!(none.is_none());
+    assert_eq!(scan(&files, none.as_deref()), vec!["home.md:2"]);
+    // Empty or blank values are the same as unset, not "match everything".
+    for raw in ["", " ", ",", " , ,"] {
+        assert!(parse_words(Some(raw)).is_none(), "{raw:?}");
+    }
+    // With the word: both files, in order, as place names.
+    let words = parse_words(Some(&format!(" {secret} , ,other")));
+    assert_eq!(words.as_deref().map(<[String]>::len), Some(2));
+    let hits = scan(&files, words.as_deref());
+    assert_eq!(hits, vec!["home.md:2", "word.md:3"]);
+    // The failure text carries the places and none of the matched text.
+    let msg = failure(&hits);
+    assert!(msg.contains("home.md:2") && msg.contains("word.md:3"));
+    for leaked in [
+        secret,
+        &secret.to_lowercase(),
+        &secret.to_uppercase(),
+        "alice",
+        "plan",
+    ] {
+        assert!(!msg.contains(leaked), "message repeats {leaked:?}");
+    }
+    // A clean tree passes even with the variable set.
+    assert!(scan(&files[..1], words.as_deref()).is_empty());
 }
