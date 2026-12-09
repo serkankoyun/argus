@@ -15,8 +15,8 @@
     "decisions": [
       { "id": "d-1", "subject": "Approve the example rule threshold", "project": "demo" }
     ],
-    "falsePositive": 2,
-    "actions": 5
+    "falsePositive": { "labelled": 12, "falsePositive": 1, "rate": 0.0833 },
+    "actions": { "d2": 2, "d3": 2, "d4": 1 }
   },
   "open": [
     { "id": "f-1", "rule": "demo-rule-a", "severity": "yüksek", "project": "demo", "subject": "Example finding one", "firstSeen": "2026-12-08T09:00:00Z", "lastSeen": "2026-12-09T07:30:00Z", "count": 3, "muted": false },

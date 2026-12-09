@@ -660,10 +660,12 @@ pub fn demo_intel(now: Millis, lang: usize) -> IntelFeed {
                 target: Some(0.0),
             },
             false_positive: Kpi {
-                value: Some(1.0),
+                value: Some(0.08),
                 target: None,
             },
+            fp_labelled: Some(12),
             actions: Some(4),
+            actions_by: Some([2, 1, 1]),
             decisions: vec![
                 Decision {
                     id: "d-7".into(),

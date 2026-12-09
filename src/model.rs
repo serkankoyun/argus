@@ -536,8 +536,12 @@ pub struct Digest {
     pub k1: Kpi,
     /// K2: a count and its target.
     pub k2: Kpi,
+    /// False-positive rate (0-1) in `false_positive`; labelled verdict count.
     pub false_positive: Kpi,
+    pub fp_labelled: Option<u64>,
+    /// Actions total and the per-stage split (d2, d3, d4).
     pub actions: Option<u64>,
+    pub actions_by: Option<[u64; 3]>,
     /// Items waiting for a decision.
     pub decisions: Vec<Decision>,
 }

@@ -35,6 +35,8 @@ pub const MAX_TEXT: usize = 120;
 pub const MAX_LABEL: usize = 40;
 /// A summary older than this (or with a broken ledger) is stale.
 pub const STALE_AFTER: Millis = 30 * 60_000;
+/// Largest tolerated clock lead of a timestamp; further ahead is suspect.
+pub const FUTURE_SKEW: Millis = 5 * 60_000;
 /// Window for critical alarms shown outside the Intel view.
 pub const ALARM_WINDOW: Millis = 24 * 60 * 60_000;
 
@@ -67,13 +69,13 @@ pub fn parse(bytes: &[u8]) -> Result<Intel, &'static str> {
             closed: len(digest, "closed"),
             k1: kpi(digest.get("k1")),
             k2: kpi(digest.get("k2")),
-            false_positive: kpi(digest.get("falsePositive")),
-            actions: count(digest, "actions").or_else(|| {
-                digest
-                    .get("actions")
-                    .and_then(Value::as_array)
-                    .map(|a| a.len() as u64)
-            }),
+            false_positive: fp_rate(digest.get("falsePositive")),
+            fp_labelled: digest
+                .get("falsePositive")
+                .and_then(|f| f.get("labelled"))
+                .and_then(Value::as_u64),
+            actions: actions_total(digest.get("actions")),
+            actions_by: actions_split(digest.get("actions")),
             decisions: list(digest, "decisions")
                 .map(|d| Decision {
                     id: text(d, "id"),
@@ -274,7 +276,7 @@ pub fn is_stale(i: &Intel, now: Millis) -> bool {
     } else {
         i.generated_at
     };
-    at <= 0 || now - at > STALE_AFTER || ledger_broken(i)
+    at <= 0 || now - at > STALE_AFTER || at - now > FUTURE_SKEW || ledger_broken(i)
 }
 
 pub fn ledger_broken(i: &Intel) -> bool {
@@ -285,7 +287,12 @@ pub fn ledger_broken(i: &Intel) -> bool {
 pub fn critical_alarms(i: &Intel, now: Millis) -> Vec<&IntelAlarm> {
     i.alarms
         .iter()
-        .filter(|a| a.severity == Severity::Critical && a.at > 0 && now - a.at <= ALARM_WINDOW)
+        .filter(|a| {
+            a.severity == Severity::Critical
+                && a.at > 0
+                && now - a.at <= ALARM_WINDOW
+                && a.at - now <= FUTURE_SKEW
+        })
         .collect()
 }
 
@@ -345,6 +352,39 @@ fn first_text(v: &Value, keys: &[&str]) -> String {
         .map(|k| text(v, k))
         .find(|s| !s.is_empty())
         .unwrap_or_default()
+}
+
+/// `{labelled, falsePositive, rate}`; the rate is 0-1 or null. A bare number
+/// or `{value}` is read softly as the rate.
+fn fp_rate(v: Option<&Value>) -> Kpi {
+    let rate = match v {
+        Some(o @ Value::Object(_)) => o
+            .get("rate")
+            .or_else(|| o.get("value"))
+            .and_then(Value::as_f64),
+        Some(Value::Number(n)) => n.as_f64(),
+        _ => None,
+    };
+    Kpi {
+        value: rate.filter(|r| r.is_finite() && (0.0..=1.0).contains(r)),
+        target: None,
+    }
+}
+
+/// `{d2, d3, d4}` counts.
+fn actions_split(v: Option<&Value>) -> Option<[u64; 3]> {
+    let o = v?.as_object()?;
+    let n = |k: &str| o.get(k).and_then(Value::as_u64);
+    Some([n("d2")?, n("d3")?, n("d4")?])
+}
+
+/// Sum of the split; a bare number or an array length is read softly.
+fn actions_total(v: Option<&Value>) -> Option<u64> {
+    match v? {
+        Value::Number(n) => n.as_u64(),
+        Value::Array(a) => Some(a.len() as u64),
+        o => actions_split(Some(o)).map(|s| s.iter().fold(0u64, |a, b| a.saturating_add(*b))),
+    }
 }
 
 /// `{value, target}`, or a bare number as the value.
@@ -708,6 +748,11 @@ mod tests {
         assert_eq!(i.digest.k2.value, Some(1.0));
         assert_eq!(i.digest.k2.target, Some(0.0));
         assert_eq!(i.digest.decisions.len(), 1);
+        // Contract shapes: falsePositive {labelled, falsePositive, rate}, actions {d2, d3, d4}.
+        assert_eq!(i.digest.false_positive.value, Some(0.0833));
+        assert_eq!(i.digest.fp_labelled, Some(12));
+        assert_eq!(i.digest.actions, Some(5));
+        assert_eq!(i.digest.actions_by, Some([2, 2, 1]));
         // Most severe first, then the most recent.
         let order: Vec<_> = i.open.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(order, ["f-3", "f-1", "f-4", "f-2"]);
@@ -1150,5 +1195,27 @@ mod tests {
         }
         let bad = next_feed(Some(good.clone()), "h", parse(b"\x1b]0;evil\x07"));
         assert_eq!(bad.error.as_deref(), Some("bad-json"));
+    }
+
+    /// Timestamps far in the future are suspect: stale, and not critical.
+    #[test]
+    fn future_timestamps_are_suspect() {
+        let mut i = parse(FIXTURE.as_bytes()).unwrap();
+        let now = i.freshness.at;
+        i.freshness.at = now + FUTURE_SKEW;
+        assert!(!is_stale(&i, now));
+        i.freshness.at = now + FUTURE_SKEW + 1;
+        assert!(is_stale(&i, now));
+        let mut a = i
+            .alarms
+            .iter()
+            .find(|a| a.severity == Severity::Critical)
+            .unwrap()
+            .clone();
+        i.alarms = vec![a.clone()];
+        assert_eq!(critical_alarms(&i, now).len(), 1);
+        a.at = now + FUTURE_SKEW + 1;
+        i.alarms = vec![a];
+        assert!(critical_alarms(&i, now).is_empty());
     }
 }

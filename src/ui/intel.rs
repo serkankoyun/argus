@@ -97,6 +97,10 @@ fn pct(v: Option<f64>) -> String {
     v.map_or("—".into(), |x| format!("{:.0}%", x * 100.0))
 }
 
+fn split(v: Option<[u64; 3]>) -> String {
+    v.map_or("—".into(), |[a, b, c]| format!("{a}/{b}/{c}"))
+}
+
 fn count(v: Option<u64>) -> String {
     v.map_or("—".into(), |n| n.to_string())
 }
@@ -234,13 +238,22 @@ fn summary(app: &App, i: &Intel) -> Vec<Seg> {
         (
             t.t_args(
                 "intel-fp",
-                &[("value", num(d.false_positive.value).as_str())],
+                &[
+                    ("value", pct(d.false_positive.value).as_str()),
+                    ("n", count(d.fp_labelled).as_str()),
+                ],
             ),
             Style::new().fg(FG),
         ),
         sep(),
         (
-            t.t_args("intel-actions", &[("value", count(d.actions).as_str())]),
+            t.t_args(
+                "intel-actions",
+                &[
+                    ("value", count(d.actions).as_str()),
+                    ("split", split(d.actions_by).as_str()),
+                ],
+            ),
             Style::new().fg(FG),
         ),
         sep(),
