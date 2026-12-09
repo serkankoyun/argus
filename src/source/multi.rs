@@ -12,18 +12,45 @@ pub struct MultiSource {
     remote_todos: bool,
     /// Show the (masked) Claude account of remote hosts.
     account: bool,
+    /// Ask remote hosts (also those added with `:connect`) for their intel summary.
+    remote_intel: bool,
 }
 
 impl MultiSource {
-    pub fn new(sources: Vec<Box<dyn Source>>, remote_todos: bool, account: bool) -> Self {
+    pub fn new(
+        sources: Vec<Box<dyn Source>>,
+        remote_todos: bool,
+        account: bool,
+        remote_intel: bool,
+    ) -> Self {
         Self {
             sources,
             metrics: Metrics::default(),
             last: None,
             remote_todos,
             account,
+            remote_intel,
         }
     }
+}
+
+/// The one intel summary shown for several hosts: one with data first, then
+/// the newest `generatedAt`; on a tie the earlier source (the local machine
+/// comes first).
+pub fn pick_intel(feeds: impl IntoIterator<Item = IntelFeed>) -> Option<IntelFeed> {
+    let rank = |f: &IntelFeed| {
+        (
+            f.data.is_some(),
+            f.data.as_ref().map_or(0, |d| d.generated_at),
+        )
+    };
+    let mut best: Option<IntelFeed> = None;
+    for f in feeds {
+        if best.as_ref().is_none_or(|b| rank(&f) > rank(b)) {
+            best = Some(f);
+        }
+    }
+    best
 }
 
 impl Source for MultiSource {
@@ -34,6 +61,7 @@ impl Source for MultiSource {
             ..Default::default()
         };
         let mut sources = Vec::new();
+        let mut intel = Vec::new();
         for s in &mut self.sources {
             let snap = s.poll();
             sources.push(snap.source.clone());
@@ -48,7 +76,9 @@ impl Source for MultiSource {
             out.warnings.extend(snap.warnings);
             // Merged by hand: `..Default` above would silently drop new fields.
             out.todos.extend(snap.todos);
+            intel.extend(snap.intel);
         }
+        out.intel = pick_intel(intel);
         // With remote hosts, hide the local machine when it has no agents of its own.
         if self.sources.len() > 1 {
             let agents = &out.agents;
@@ -76,6 +106,7 @@ impl Source for MultiSource {
                     target.clone(),
                     self.remote_todos,
                     self.account,
+                    self.remote_intel,
                 )));
                 Ok(format!("connecting to {target}"))
             }
@@ -99,5 +130,48 @@ impl Source for MultiSource {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_summary_for_many_hosts() {
+        let feed = |host: &str, generated: Option<Millis>| IntelFeed {
+            host: host.into(),
+            data: generated.map(|g| Intel {
+                generated_at: g,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        // (candidates in source order, chosen host)
+        let cases = [
+            (vec![], None),
+            (vec![feed("local", None)], Some("local")),
+            (vec![feed("local", None), feed("r1", Some(5))], Some("r1")),
+            (
+                vec![feed("local", Some(5)), feed("r1", Some(9))],
+                Some("r1"),
+            ),
+            (
+                vec![feed("local", Some(9)), feed("r1", Some(5))],
+                Some("local"),
+            ),
+            (
+                vec![feed("local", Some(5)), feed("r1", Some(5))],
+                Some("local"),
+            ),
+            (vec![feed("r1", None), feed("r2", None)], Some("r1")),
+        ];
+        let wrong: Vec<_> = cases
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (c, want))| pick_intel(c.clone()).map(|f| f.host).as_deref() != *want)
+            .map(|(n, _)| n)
+            .collect();
+        assert!(wrong.is_empty(), "cases {wrong:?}");
     }
 }

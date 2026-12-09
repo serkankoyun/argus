@@ -36,6 +36,9 @@ pub enum LinkState {
 
 struct Shared {
     latest: Option<Snapshot>,
+    /// The last intel summary received: a collector sends it only in the
+    /// first frame after each new fetch.
+    intel: Option<IntelFeed>,
     state: LinkState,
     rtt_ms: Option<u32>,
     last_frame: Option<Instant>,
@@ -48,15 +51,20 @@ pub struct RemoteSource {
     todos: bool,
     /// Whether the remote's Claude account (masked) is shown.
     account: bool,
+    /// Whether the remote collector was asked for its intel summary.
+    intel: bool,
 }
 
-/// The remote command that streams snapshots; todo items only on request,
-/// because their titles cross the network. The account (masked on the remote)
-/// is sent unless `--no-account` turned it off.
-pub fn collect_command(bin: &str, todos: bool, account: bool) -> String {
+/// The remote command that streams snapshots; todo items and the intel
+/// summary only on request, because their text crosses the network. The
+/// account (masked on the remote) is sent unless `--no-account` turned it off.
+pub fn collect_command(bin: &str, todos: bool, account: bool, intel: bool) -> String {
     let mut cmd = format!("{bin} collect");
     if todos {
         cmd.push_str(" --todos");
+    }
+    if intel {
+        cmd.push_str(" --intel");
     }
     if !account {
         cmd.push_str(" --no-account");
@@ -80,10 +88,21 @@ pub fn strip_account(snap: &mut Snapshot, account: bool) {
 /// Parses one collector line. Fields the user did not ask for are dropped and
 /// account text is masked here, before the frame is stored, so a raw email
 /// from an older or modified remote never sits in shared state.
-pub fn decode_frame(line: &str, todos: bool, account: bool) -> serde_json::Result<Frame> {
+/// An intel summary is dropped unless asked for and otherwise bounded and
+/// cleaned again by the same rules as a local one.
+pub fn decode_frame(
+    line: &str,
+    todos: bool,
+    account: bool,
+    intel: bool,
+) -> serde_json::Result<Frame> {
     let mut f: Frame = serde_json::from_str(line)?;
     strip_todos(&mut f.snapshot, todos);
     strip_account(&mut f.snapshot, account);
+    strip_intel(&mut f.snapshot, intel);
+    if let Some(feed) = f.snapshot.intel.as_mut() {
+        super::intel::clean_feed(feed);
+    }
     Ok(f)
 }
 
@@ -102,9 +121,10 @@ pub fn strip_todos(snap: &mut Snapshot, todos: bool) {
 }
 
 impl RemoteSource {
-    pub fn new(target: String, todos: bool, account: bool) -> Self {
+    pub fn new(target: String, todos: bool, account: bool, intel: bool) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             latest: None,
+            intel: None,
             state: LinkState::Connecting,
             rtt_ms: None,
             last_frame: None,
@@ -112,13 +132,14 @@ impl RemoteSource {
         let (t, sh) = (target.clone(), shared.clone());
         thread::Builder::new()
             .name(format!("argus-ssh-{target}"))
-            .spawn(move || supervise(&t, &sh, todos, account))
+            .spawn(move || supervise(&t, &sh, todos, account, intel))
             .expect("spawn ssh thread");
         Self {
             target,
             shared,
             todos,
             account,
+            intel,
         }
     }
 }
@@ -148,7 +169,7 @@ fn ssh(target: &str) -> Command {
 }
 
 /// Keeps a collector session alive, reconnecting with back-off.
-fn supervise(target: &str, sh: &Arc<Mutex<Shared>>, todos: bool, account: bool) {
+fn supervise(target: &str, sh: &Arc<Mutex<Shared>>, todos: bool, account: bool, intel: bool) {
     let mut backoff = Duration::from_secs(2);
     loop {
         set_state(sh, LinkState::Connecting);
@@ -157,7 +178,7 @@ fn supervise(target: &str, sh: &Arc<Mutex<Shared>>, todos: bool, account: bool) 
         if let Ok(mut g) = sh.lock() {
             g.rtt_ms = rtt;
         }
-        match run_collector(target, sh, todos, account) {
+        match run_collector(target, sh, todos, account, intel) {
             Ok(()) => set_state(sh, LinkState::Down("collector exited".into())),
             Err(e) => set_state(sh, LinkState::Down(e)),
         }
@@ -349,10 +370,11 @@ fn run_collector(
     sh: &Arc<Mutex<Shared>>,
     todos: bool,
     account: bool,
+    intel: bool,
 ) -> Result<(), String> {
     let bin = remote_binary(target, sh)?;
     let mut child: Child = ssh(target)
-        .arg(collect_command(&bin, todos, account))
+        .arg(collect_command(&bin, todos, account, intel))
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -360,9 +382,12 @@ fn run_collector(
     let stdout = child.stdout.take().ok_or("no stdout")?;
     for line in BufReader::new(stdout).lines() {
         let line = line.map_err(|e| e.to_string())?;
-        match decode_frame(&line, todos, account) {
-            Ok(f) if f.v == PROTOCOL => {
+        match decode_frame(&line, todos, account, intel) {
+            Ok(mut f) if f.v == PROTOCOL => {
                 if let Ok(mut g) = sh.lock() {
+                    if let Some(feed) = f.snapshot.intel.take() {
+                        g.intel = Some(feed);
+                    }
                     g.latest = Some(f.snapshot);
                     g.state = LinkState::Live;
                     g.last_frame = Some(Instant::now());
@@ -394,6 +419,7 @@ impl Source for RemoteSource {
         let mut snap = g.latest.clone().unwrap_or_default();
         strip_todos(&mut snap, self.todos);
         strip_account(&mut snap, self.account);
+        snap.intel = if self.intel { g.intel.clone() } else { None };
         let connected = g.state == LinkState::Live && !stale;
         let region = match &g.state {
             LinkState::Live => "ssh".to_string(),
@@ -492,10 +518,13 @@ impl Source for RemoteSource {
 /// `argus collect`: streams local snapshots as JSON lines until stdout closes.
 pub fn collect(mut source: Box<dyn Source>, every: Duration) -> anyhow::Result<()> {
     let stdout = std::io::stdout();
+    let mut sent_intel = None;
     loop {
+        let mut snapshot = source.poll();
+        once_per_fetch(&mut snapshot, &mut sent_intel);
         let frame = Frame {
             v: PROTOCOL,
-            snapshot: source.poll(),
+            snapshot,
         };
         let mut out = stdout.lock();
         serde_json::to_writer(&mut out, &frame)?;
@@ -506,19 +535,98 @@ pub fn collect(mut source: Box<dyn Source>, every: Duration) -> anyhow::Result<(
     }
 }
 
+/// Keeps the intel summary only in the first frame after a new fetch (it is
+/// up to 256 KiB and changes once a minute); the receiver caches it.
+pub fn once_per_fetch(snap: &mut Snapshot, sent: &mut Option<u64>) {
+    match snap.intel.as_ref().map(|f| f.seq) {
+        Some(seq) if *sent == Some(seq) => snap.intel = None,
+        Some(seq) => *sent = Some(seq),
+        None => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn collect_command_opts_in() {
-        assert_eq!(collect_command("x", false, true), "x collect");
-        assert_eq!(collect_command("x", true, true), "x collect --todos");
+        assert_eq!(collect_command("x", false, true, false), "x collect");
+        assert_eq!(collect_command("x", true, true, false), "x collect --todos");
         assert_eq!(
-            collect_command("x", true, false),
+            collect_command("x", true, false, false),
             "x collect --todos --no-account"
         );
-        assert_eq!(collect_command("x", false, false), "x collect --no-account");
+        assert_eq!(
+            collect_command("x", false, false, false),
+            "x collect --no-account"
+        );
+        assert_eq!(collect_command("x", false, true, true), "x collect --intel");
+    }
+
+    fn intel_feed(seq: u64, subject: &str) -> IntelFeed {
+        IntelFeed {
+            host: "r".into(),
+            seq,
+            data: Some(Intel {
+                generated_at: 1,
+                open: vec![Finding {
+                    id: "f-1".into(),
+                    severity: Severity::Critical,
+                    subject: subject.into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn remote_intel_is_opt_in_cleaned_and_sent_once_per_fetch() {
+        let snap = Snapshot {
+            intel: Some(IntelFeed {
+                host: "r\u{1b}[2J".into(),
+                error: Some("no such code; rm -rf".into()),
+                ..intel_feed(1, "\u{1b}]0;x\u{7}\u{202E}evil")
+            }),
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&Frame {
+            v: PROTOCOL,
+            snapshot: snap,
+        })
+        .unwrap();
+        // Not asked for: dropped on arrival.
+        let off = decode_frame(&line, false, true, false).unwrap();
+        assert!(off.snapshot.intel.is_none());
+        // Asked for: cleaned by the same rules as a local summary.
+        let on = decode_frame(&line, false, true, true).unwrap();
+        let feed = on.snapshot.intel.unwrap();
+        assert_eq!(feed.host, "r[2J");
+        assert_eq!(feed.error.as_deref(), Some("bad-json"));
+        assert_eq!(feed.data.unwrap().open[0].subject, "]0;xevil");
+        // Frames from collectors without intel still parse.
+        let old = r#"{"v":1,"snapshot":{"taken_at":1,"hosts":[],"agents":[],"messages":[],"tools":[],"tasks":[],"metrics":{"tokens_per_sec":{"samples":[]},"cost_per_hour":{"samples":[]},"tools_per_min":{"samples":[]},"msgs_per_min":{"samples":[]},"errors":{"samples":[]},"ctx_avg":{"samples":[]}},"source":"x"}}"#;
+        assert!(decode_frame(old, false, true, true)
+            .unwrap()
+            .snapshot
+            .intel
+            .is_none());
+        // The collector sends each fetch once.
+        let mut sent = None;
+        let frames: Vec<bool> = [Some(1), Some(1), Some(2), None, Some(2), Some(3)]
+            .into_iter()
+            .map(|seq| {
+                let mut s = Snapshot {
+                    intel: seq.map(|n| intel_feed(n, "x")),
+                    ..Default::default()
+                };
+                once_per_fetch(&mut s, &mut sent);
+                s.intel.is_some()
+            })
+            .collect();
+        assert_eq!(frames, [true, false, true, false, false, true]);
     }
 
     #[test]
@@ -580,15 +688,15 @@ mod tests {
         })
         .unwrap();
         assert!(line.contains("someone@example.com"));
-        let f = decode_frame(&line, false, true).unwrap();
+        let f = decode_frame(&line, false, true, false).unwrap();
         let a = f.snapshot.hosts[0].account.as_ref().unwrap();
         assert_eq!(a.org, "s***@example.com's Organization");
         assert_eq!(a.email, "s***@example.com");
         let stored = serde_json::to_string(&f.snapshot).unwrap();
         assert!(!stored.contains("someone"), "{stored}");
-        let off = decode_frame(&line, false, false).unwrap();
+        let off = decode_frame(&line, false, false, false).unwrap();
         assert_eq!(off.snapshot.hosts[0].account, None);
-        assert!(decode_frame("not json", false, true).is_err());
+        assert!(decode_frame("not json", false, true, false).is_err());
     }
 
     #[test]

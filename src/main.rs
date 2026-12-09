@@ -71,6 +71,11 @@ struct Cli {
     #[arg(long, global = true)]
     no_intel: bool,
 
+    /// Ask remote hosts for their intel summary (off by default: its text
+    /// crosses the network).
+    #[arg(long, global = true)]
+    remote_intel: bool,
+
     /// Show the last key Argus received in the footer (for troubleshooting).
     #[arg(long)]
     debug_keys: bool,
@@ -86,6 +91,9 @@ enum Cmd {
         /// Include tasks/todo.md items (sent by `--remote-todos`).
         #[arg(long)]
         todos: bool,
+        /// Include the intel summary (sent by `--remote-intel`).
+        #[arg(long)]
+        intel: bool,
     },
     /// Claude Code PermissionRequest hook: lets Argus approve tool calls.
     Hook {
@@ -134,6 +142,7 @@ fn local_todos(cli: &Cli) -> bool {
 fn local_intel(cli: &Cli) -> bool {
     match &cli.command {
         Some(Cmd::Snapshot { .. }) => false,
+        Some(Cmd::Collect { intel, .. }) => *intel && !cli.no_intel,
         _ => !cli.no_intel,
     }
 }
@@ -153,12 +162,13 @@ fn main() -> Result<()> {
         .clone()
         .unwrap_or_else(source::claude::default_dir);
     match cli.command {
-        Some(Cmd::Collect { todos }) => {
+        Some(Cmd::Collect { todos, .. }) => {
             return source::remote::collect(
                 Box::new(
                     ClaudeSource::new(claude_dir)
                         .with_todos(todos)
-                        .with_account(!cli.no_account),
+                        .with_account(!cli.no_account)
+                        .with_intel(local_intel(&cli)),
                 ),
                 POLL,
             )
@@ -204,14 +214,21 @@ fn main() -> Result<()> {
                 h.clone(),
                 cli.remote_todos,
                 !cli.no_account,
+                cli.remote_intel,
             )));
         }
         // Always multi, so hosts can be added at runtime with `:connect`.
-        Box::new(MultiSource::new(sources, cli.remote_todos, !cli.no_account))
+        Box::new(MultiSource::new(
+            sources,
+            cli.remote_todos,
+            !cli.no_account,
+            cli.remote_intel,
+        ))
     };
     if let Some(Cmd::Snapshot { wait, todos, .. }) = cli.command {
         let local = !cli.no_local || cli.hosts.is_empty();
-        return print_snapshot(source, wait, todos, snapshot_intel(&cli) && local);
+        let intel = snapshot_intel(&cli);
+        return print_snapshot(source, wait, todos, intel, intel && local);
     }
     let channels = source::spawn(source, POLL);
     let mut app = App::new(i18n, channels, cli.demo);
@@ -300,7 +317,15 @@ fn init(claude_dir: &std::path::Path, write: bool, lang: Option<&str>) -> Result
     Ok(())
 }
 
-fn print_snapshot(mut source: Box<dyn Source>, wait: u64, todos: bool, intel: bool) -> Result<()> {
+/// `intel`: keep the summary (remote ones arrive with `--remote-intel`);
+/// `fetch_local`: also fetch this machine's once.
+fn print_snapshot(
+    mut source: Box<dyn Source>,
+    wait: u64,
+    todos: bool,
+    intel: bool,
+    fetch_local: bool,
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(wait);
     let mut snap = source.poll();
     while Instant::now() < deadline {
@@ -312,9 +337,11 @@ fn print_snapshot(mut source: Box<dyn Source>, wait: u64, todos: bool, intel: bo
     source::remote::strip_todos(&mut snap, todos);
     // One synchronous fetch, only when asked for.
     source::remote::strip_intel(&mut snap, intel);
-    if intel {
+    if fetch_local {
         let host = sysinfo::System::host_name().unwrap_or_else(|| "local".into());
-        snap.intel = Some(source::intel::fetch_now(&host));
+        let local = source::intel::fetch_now(&host);
+        // The local summary first, so it wins a tie.
+        snap.intel = source::multi::pick_intel([local].into_iter().chain(snap.intel.take()));
     }
     use std::io::Write;
     // A closed pipe (`argus snapshot | head`) is not an error.
@@ -389,9 +416,21 @@ mod tests {
     #[test]
     fn collect_defaults_to_no_todos() {
         let cli = Cli::try_parse_from(["argus", "collect"]).unwrap();
-        assert!(matches!(cli.command, Some(Cmd::Collect { todos: false })));
+        assert!(matches!(
+            cli.command,
+            Some(Cmd::Collect {
+                todos: false,
+                intel: false
+            })
+        ));
         let cli = Cli::try_parse_from(["argus", "collect", "--todos"]).unwrap();
-        assert!(matches!(cli.command, Some(Cmd::Collect { todos: true })));
+        assert!(matches!(
+            cli.command,
+            Some(Cmd::Collect { todos: true, .. })
+        ));
+        let cli = Cli::try_parse_from(["argus", "--remote-intel"]).unwrap();
+        assert!(cli.remote_intel);
+        assert!(!Cli::try_parse_from(["argus"]).unwrap().remote_intel);
         let cli = Cli::try_parse_from(["argus", "--no-todos", "--remote-todos"]).unwrap();
         assert!(cli.no_todos && cli.remote_todos);
         let cli = Cli::try_parse_from(["argus"]).unwrap();
@@ -407,7 +446,10 @@ mod tests {
         // The remote side receives it after the subcommand.
         let cli = Cli::try_parse_from(["argus", "collect", "--todos", "--no-account"]).unwrap();
         assert!(cli.no_account);
-        assert!(matches!(cli.command, Some(Cmd::Collect { todos: true })));
+        assert!(matches!(
+            cli.command,
+            Some(Cmd::Collect { todos: true, .. })
+        ));
         let cli = Cli::try_parse_from(["argus", "snapshot", "--no-account"]).unwrap();
         assert!(cli.no_account);
     }
@@ -444,7 +486,7 @@ mod tests {
     fn snapshot_leaves_intel_out_unless_asked() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap();
         // (arguments, background fetch, snapshot fetch)
-        let cases: [(&[&str], bool, bool); 6] = [
+        let cases: [(&[&str], bool, bool); 8] = [
             (&["argus"], true, false),
             (&["argus", "--no-intel"], false, false),
             (&["argus", "snapshot"], false, false),
@@ -454,7 +496,9 @@ mod tests {
                 false,
                 false,
             ),
-            (&["argus", "collect"], true, false),
+            (&["argus", "collect"], false, false),
+            (&["argus", "collect", "--intel"], true, false),
+            (&["argus", "collect", "--intel", "--no-intel"], false, false),
         ];
         let wrong: Vec<_> = cases
             .iter()

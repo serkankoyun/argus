@@ -419,7 +419,9 @@ then every 60 seconds in the background.
   counted, and every text is cut and cleaned of control, escape, bidi and invisible
   characters before it reaches the screen. Radar links are not kept.
 - **Off switch:** `argus --no-intel` never runs the command. `argus snapshot` leaves the
-  summary out unless you add `argus snapshot --intel` (one fetch, then printed).
+  summary out unless you add `argus snapshot --intel` (one fetch, then printed; with
+  `--remote-intel` remote summaries count too). Remote machines send theirs only with
+  `--remote-intel` (section 4).
 
 ## 4. Watching remote machines over SSH (optional)
 
@@ -452,6 +454,13 @@ jump hosts, ports).
    Remote machines do not send their `tasks/todo.md` items unless you start Argus with
    `--remote-todos` (the titles would cross the network; it also applies to hosts added
    with `:connect`).
+
+   Remote machines do not send their intel summary unless you start Argus with
+   `--remote-intel` (its text would cross the network; it also applies to hosts added with
+   `:connect`). The remote collector then fetches it as described in "Intel summary" and
+   sends each new summary once; Argus keeps the last one it received and cleans it again by
+   the same rules. With several machines Argus shows one summary: one that has data first,
+   then the newest, and on a tie this machine's.
 
    Remote machines send their Claude account (organization, plan, masked email); start
    Argus with `--no-account` to leave it out (the remote collector then does not read it).

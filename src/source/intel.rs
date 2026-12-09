@@ -251,6 +251,20 @@ pub fn clean(i: &mut Intel) {
         .saturating_add(dropped.min(u32::MAX as usize) as u32);
 }
 
+/// Cleans a feed that arrived from elsewhere (a remote frame): the summary
+/// by [`clean`], the host as text and the error as a code.
+pub fn clean_feed(feed: &mut IntelFeed) {
+    feed.host = safe_text(&feed.host, MAX_LABEL);
+    if let Some(e) = feed.error.as_mut() {
+        if !valid_id(e) {
+            *e = "bad-json".into();
+        }
+    }
+    if let Some(d) = feed.data.as_mut() {
+        clean(d);
+    }
+}
+
 /// Whether the summary should not be trusted as current: its freshness mark
 /// (or, without one, its generation time) is older than [`STALE_AFTER`], or
 /// the audit ledger is broken.

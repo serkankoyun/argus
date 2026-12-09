@@ -70,6 +70,7 @@ argus --host user@server --remote-todos   # also show the server's tasks/todo.md
 argus --no-todos               # do not read tasks/todo.md on this machine
 argus --no-account             # do not read or show the Claude account (org, plan, masked email)
 argus --no-intel               # do not run the orchestrator's intel summary command
+argus --host user@server --remote-intel   # also show the server's intel summary
 ```
 
 If an orchestrator is installed, Argus runs `orchestra intel summary --json` every minute;

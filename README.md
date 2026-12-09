@@ -139,7 +139,7 @@ Each machine's Claude account (organization, plan and a masked email) appears in
 under the host in Overview. Every email-shaped text (also one inside the organization name) is
 masked on the machine that reads it, so the full
 address never crosses SSH or appears in `argus snapshot`. `--no-account` turns it off for
-this machine and the remote ones.
+this machine and the remote ones. Remote intel summaries are sent only with `--remote-intel`.
 
 ## Approving from Argus
 
