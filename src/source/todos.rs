@@ -15,6 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use super::text::cut;
 use crate::model::{Millis, TodoFile, TodoItem};
 
 /// Files read at most (the first ones found).
@@ -250,16 +251,6 @@ pub fn split_wait(text: &str) -> (String, String) {
 /// Title text without emphasis markers.
 fn clean(s: &str) -> String {
     s.replace("**", "").replace("__", "").trim().to_string()
-}
-
-fn cut(s: &str, n: usize) -> String {
-    if s.chars().count() > n {
-        let mut t: String = s.chars().take(n.saturating_sub(1)).collect();
-        t.push('…');
-        t
-    } else {
-        s.to_string()
-    }
 }
 
 /// A box on the nesting stack: its indent, title, and item index when open.

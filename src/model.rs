@@ -422,6 +422,204 @@ pub struct Snapshot {
     /// Open items of `tasks/todo.md` files next to the sessions.
     #[serde(default)]
     pub todos: Vec<TodoFile>,
+    /// The orchestrator's intel summary (see `source::intel`); `None` when
+    /// it is off or not asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intel: Option<IntelFeed>,
+}
+
+/// Severity of an intel finding or alarm. Sources write it in Turkish or
+/// English; [`Severity::parse`] is the only place that reads the text.
+/// Ordered from most to least severe.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+pub enum Severity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    /// Missing or not understood: never treated as critical.
+    #[default]
+    Unknown,
+}
+
+impl Severity {
+    pub fn parse(s: &str) -> Self {
+        let folded: String = s
+            .trim()
+            .chars()
+            .map(|c| match c {
+                'İ' | 'I' | 'ı' => 'i',
+                'Ü' | 'ü' => 'u',
+                'Ş' | 'ş' => 's',
+                'Ö' | 'ö' => 'o',
+                c => c.to_ascii_lowercase(),
+            })
+            .collect();
+        match folded.as_str() {
+            "kritik" | "critical" => Severity::Critical,
+            "yuksek" | "high" => Severity::High,
+            "orta" | "medium" => Severity::Medium,
+            "dusuk" | "low" => Severity::Low,
+            _ => Severity::Unknown,
+        }
+    }
+
+    /// Fluent message id.
+    pub fn key(self) -> &'static str {
+        match self {
+            Severity::Critical => "sev-critical",
+            Severity::High => "sev-high",
+            Severity::Medium => "sev-medium",
+            Severity::Low => "sev-low",
+            Severity::Unknown => "sev-unknown",
+        }
+    }
+}
+
+/// The latest intel summary of one machine and how fetching it went.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntelFeed {
+    /// Machine that ran the summary command.
+    pub host: String,
+    /// When the last fetch finished.
+    pub fetched_at: Millis,
+    /// Counts finished fetches; a collector sends the feed once per new value.
+    #[serde(default)]
+    pub seq: u64,
+    /// Code of the last fetch's failure (`timeout`, `too-large`, `bad-json`,
+    /// `version`, `exit`, `spawn`, `cmd-invalid`, `not-found`); never a message
+    /// or a value from the command.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The last good summary (kept, then marked stale, when a fetch fails).
+    #[serde(default)]
+    pub data: Option<Intel>,
+}
+
+/// An orchestrator intel summary (`intel summary --json`, version 1), already
+/// bounded and cleaned by `source::intel`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Intel {
+    pub generated_at: Millis,
+    /// Shadow mode: findings are recorded, nobody is alerted.
+    pub shadow: bool,
+    /// Emergency stop is on.
+    pub stopped: bool,
+    /// The source cut its own lists.
+    pub truncated: bool,
+    /// Items Argus left out: invalid ids or beyond its caps.
+    pub dropped: u32,
+    pub digest: Digest,
+    /// Open findings, most severe first, then most recent.
+    pub open: Vec<Finding>,
+    /// Readiness checks (`R0`-`R6`).
+    pub readiness: Vec<Readiness>,
+    pub radar: Radar,
+    /// Recent alarms, newest first.
+    pub alarms: Vec<IntelAlarm>,
+    pub freshness: Freshness,
+    pub inbox_open: Option<u64>,
+}
+
+/// Daily digest numbers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Digest {
+    pub from: Millis,
+    pub to: Millis,
+    pub open_count: Option<u64>,
+    /// Findings opened and closed in the window.
+    pub opened: u32,
+    pub closed: u32,
+    /// K1: share of rejected verdicts (0-1) and its target.
+    pub k1: Kpi,
+    /// K2: a count and its target.
+    pub k2: Kpi,
+    pub false_positive: Kpi,
+    pub actions: Option<u64>,
+    /// Items waiting for a decision.
+    pub decisions: Vec<Decision>,
+}
+
+/// A measured value and its target; `None` shows as `—`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Kpi {
+    pub value: Option<f64>,
+    pub target: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Finding {
+    pub id: String,
+    pub rule: String,
+    pub severity: Severity,
+    pub project: String,
+    pub subject: String,
+    pub first_seen: Millis,
+    pub last_seen: Millis,
+    pub count: u64,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Decision {
+    pub id: String,
+    pub subject: String,
+    pub project: String,
+    pub severity: Severity,
+    pub since: Millis,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Readiness {
+    pub id: String,
+    pub ok: bool,
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Radar {
+    pub shadow: bool,
+    pub stopped: bool,
+    pub config_ok: Option<bool>,
+    pub state_ok: Option<bool>,
+    pub empty: bool,
+    pub sources: Vec<String>,
+    pub items: Vec<RadarItem>,
+    pub item_count: Option<u64>,
+    pub signals: u32,
+    pub last24h: Option<u64>,
+}
+
+/// A radar item. Its URL is not kept: Argus shows no links from the feed.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RadarItem {
+    pub id: String,
+    pub ts: Millis,
+    pub source: String,
+    pub date: String,
+    pub relevance: Option<f64>,
+    pub topics: Vec<String>,
+    pub version: String,
+    pub sha: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IntelAlarm {
+    pub at: Millis,
+    pub rule: String,
+    pub severity: Severity,
+    pub project: String,
+    pub count: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Freshness {
+    pub at: Millis,
+    pub ledger_ok: Option<bool>,
+    pub ledger_count: Option<u64>,
+    pub ledger_breaks: Option<u64>,
 }
 
 /// The pipeline stages of a run, in order.
@@ -717,6 +915,8 @@ impl Snapshot {
                 })
                 .cloned()
                 .collect(),
+            // One summary per setup: not scoped by team or host.
+            intel: self.intel.clone(),
         }
     }
 

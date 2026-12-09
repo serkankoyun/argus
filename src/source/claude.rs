@@ -1661,7 +1661,7 @@ fn cap_chars(s: &str, n: usize) -> String {
 }
 
 /// A timestamp written as RFC 3339 text or as epoch milliseconds.
-fn time_of(v: &Value) -> Option<Millis> {
+pub fn time_of(v: &Value) -> Option<Millis> {
     match v {
         Value::Number(n) => n.as_i64().filter(|ms| *ms > 0),
         Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)

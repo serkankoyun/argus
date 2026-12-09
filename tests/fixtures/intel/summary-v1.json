@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "generatedAt": "2026-12-09T08:00:00Z",
+  "shadow": true,
+  "stopped": false,
+  "truncated": false,
+  "digest": {
+    "window": { "from": "2026-12-08T08:00:00Z", "to": "2026-12-09T08:00:00Z" },
+    "openCount": 4,
+    "opened": [{ "id": "f-3" }, { "id": "f-4" }],
+    "closed": [{ "id": "f-0" }],
+    "top": [{ "rule": "demo-rule-a", "count": 3 }],
+    "k1": { "value": 0.25, "target": 0.2 },
+    "k2": { "value": 1, "target": 0 },
+    "decisions": [
+      { "id": "d-1", "subject": "Approve the example rule threshold", "project": "demo" }
+    ],
+    "falsePositive": 2,
+    "actions": 5
+  },
+  "open": [
+    { "id": "f-1", "rule": "demo-rule-a", "severity": "yüksek", "project": "demo", "subject": "Example finding one", "firstSeen": "2026-12-08T09:00:00Z", "lastSeen": "2026-12-09T07:30:00Z", "count": 3, "muted": false },
+    { "id": "f-2", "rule": "demo-rule-b", "severity": "düşük", "project": "example", "subject": "Example finding two", "firstSeen": "2026-12-07T10:00:00Z", "lastSeen": "2026-12-08T10:00:00Z", "count": 1, "muted": true },
+    { "id": "f-3", "rule": "demo-rule-c", "severity": "kritik", "project": "demo", "subject": "Example critical finding", "firstSeen": "2026-12-09T07:00:00Z", "lastSeen": "2026-12-09T07:40:00Z", "count": 1, "muted": false },
+    { "id": "f-4", "rule": "demo-rule-d", "severity": "orta", "project": "example", "subject": "Example finding four", "firstSeen": "2026-12-08T12:00:00Z", "lastSeen": "2026-12-09T06:00:00Z", "count": 2, "muted": false }
+  ],
+  "readiness": [
+    { "id": "R0", "ok": true, "code": "ok" },
+    { "id": "R1", "ok": true, "code": "ok" },
+    { "id": "R2", "ok": true, "code": "ok" },
+    { "id": "R3", "ok": false, "code": "missing-config" },
+    { "id": "R4", "ok": true, "code": "ok" },
+    { "id": "R5", "ok": true, "code": "ok" },
+    { "id": "R6", "ok": true, "code": "ok" }
+  ],
+  "radar": {
+    "shadow": true,
+    "stopped": false,
+    "configOk": true,
+    "stateOk": true,
+    "empty": false,
+    "sources": ["example-feed"],
+    "items": [
+      { "id": "rd-1", "ts": "2026-12-09T06:00:00Z", "source": "example-feed", "url": "https://example.com/a", "date": "2026-12-09", "relevance": 0.8, "topics": ["release", "cli"], "version": "1.2.0", "sha": "abc1234" },
+      { "id": "rd-2", "ts": "2026-12-08T06:00:00Z", "source": "example-feed", "url": "https://example.com/b", "date": "2026-12-08", "relevance": 0.4, "topics": ["docs"], "version": "", "sha": "" }
+    ],
+    "itemCount": 2,
+    "signals": [],
+    "last24h": 1
+  },
+  "alarms": [
+    { "at": "2026-12-09T06:00:00Z", "rule": "demo-rule-a", "severity": "yüksek" },
+    { "at": "2026-12-09T07:40:00Z", "rule": "demo-rule-c", "severity": "kritik", "project": "demo", "count": 1 }
+  ],
+  "freshness": { "at": "2026-12-09T08:00:00Z", "ledger": { "ok": true, "count": 42, "breaks": 0 } },
+  "inbox": { "open": 3 }
+}

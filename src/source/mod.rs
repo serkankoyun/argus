@@ -9,11 +9,13 @@ pub mod demo;
 pub mod events;
 pub mod groups;
 pub mod hook;
+pub mod intel;
 pub mod multi;
 pub mod pricing;
 pub mod remote;
 pub mod runs;
 pub mod system;
+pub mod text;
 pub mod todos;
 
 use std::sync::mpsc::{self, Receiver, Sender};

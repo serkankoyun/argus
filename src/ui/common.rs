@@ -239,13 +239,7 @@ pub fn bold() -> Style {
 
 /// Truncates to `n` characters with an ellipsis.
 pub fn trunc(s: &str, n: usize) -> String {
-    if s.chars().count() > n {
-        let mut t: String = s.chars().take(n.saturating_sub(1)).collect();
-        t.push('…');
-        t
-    } else {
-        s.to_string()
-    }
+    crate::source::text::cut(s, n)
 }
 
 /// Short model label for lists: `claude-opus-5-5` becomes `opus-5.5`. Drops the
