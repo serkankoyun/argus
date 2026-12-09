@@ -124,6 +124,20 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
             Style::new().fg(RED),
         ));
     }
+    // Critical intel alarms of the last 24 hours, whatever the view.
+    let critical = intel::critical_count(app);
+    if critical > 0 {
+        spans.push(Span::styled(
+            format!(
+                " · {}",
+                app.i18n.t_args(
+                    "header-intel-critical",
+                    &[("n", critical.to_string().as_str())]
+                )
+            ),
+            Style::new().fg(RED).add_modifier(Modifier::BOLD),
+        ));
+    }
     spans.extend([
         Span::styled("  │  ", Style::new().fg(DIM)),
         Span::raw(format!("${:.2}  ", s.total_cost())),

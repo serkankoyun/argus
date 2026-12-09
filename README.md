@@ -52,7 +52,7 @@ conversation between your agents.
 | 1 | Overview | Hosts, agent tree, metrics, event log |
 | 2 | Sequence | Agents as lanes, messages as arrows, task board |
 | 3 | Agent | Context breakdown, cost, tool calls, live transcript |
-| 4 | Fleet | Every connected host, collector health, alerts |
+| 4 | Fleet | Every connected host, collector health, alerts (also critical intel alarms of the last 24 h and a broken intel audit ledger) |
 | 5 | Graph | Live network: coordinator on top, a cluster per team (lead above its agents), messages in flight; `g` groups by host |
 | 6 | Room | What each agent is doing now and what it is asking for |
 | 7 | Lanes | Scrolling per-agent timelines with cross-agent messages |
@@ -62,7 +62,7 @@ conversation between your agents.
 | t | Teams | Coordinator, a card per busy team, cross-team requests |
 | H | History | Finished agents with duration, cost and outcome |
 | b | Backlog | What waits on you first, then per agent NOW / QUEUED / WAITING with the reason and the root of each wait, then the unassigned pool from `tasks/todo.md` |
-| i | Intel | The orchestrator's intel summary, read only: open findings (most severe first), K1/K2 and the day's numbers, decisions waiting, readiness checks, radar and the last 24 h of alarms; marked stale after 30 minutes or with a broken audit ledger |
+| i | Intel | The orchestrator's intel summary, read only: open findings (most severe first), K1/K2 and the day's numbers, decisions waiting, readiness checks, radar and the last 24 h of alarms; marked stale after 30 minutes or with a broken audit ledger. Critical alarms of the last 24 h also show in Fleet and as a red ` · 1 critical` in the header on every view |
 
 ## Install
 

@@ -385,3 +385,7 @@ sev-high = high
 sev-medium = medium
 sev-low = low
 sev-unknown = unknown
+header-intel-critical = { $n } critical
+alert-intel-critical = intel: { $rule } critical
+alert-intel-ledger = intel: audit ledger broken
+alert-intel-more = +{ $n } more critical intel alarms

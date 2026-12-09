@@ -383,3 +383,7 @@ sev-high = yüksek
 sev-medium = orta
 sev-low = düşük
 sev-unknown = bilinmiyor
+header-intel-critical = { $n } kritik
+alert-intel-critical = zekâ: { $rule } kritik
+alert-intel-ledger = zekâ: denetim defteri kırık
+alert-intel-more = +{ $n } kritik zekâ alarmı daha

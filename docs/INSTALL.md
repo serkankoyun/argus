@@ -428,6 +428,11 @@ then every 60 seconds in the background.
   columns. A value the summary does not carry shows as `—`. The summary counts as **stale**
   when its freshness mark is more than 30 minutes old or its audit ledger is broken. It is
   read only: Argus never writes back. `F12` stays History.
+- **Outside the view:** critical alarms of the last 24 hours show on every view as a red
+  `· 1 critical` in the header and as red lines in Fleet's alerts (the 3 newest, then
+  `+n more`); a broken audit ledger is a red Fleet line too. High or older alarms, and
+  severities Argus does not know, do not raise the chip. Severity is read in Turkish or
+  English (`kritik`/`critical`, `yüksek`/`high`, `orta`/`medium`, `düşük`/`low`).
 - **Tab name:** `ARGUS_INTEL_TITLE` renames the tab on this machine (up to 16 characters,
   cleaned like any outside text), for example `ARGUS_INTEL_TITLE=Ops argus`.
 - **Off switch:** `argus --no-intel` never runs the command. `argus snapshot` leaves the

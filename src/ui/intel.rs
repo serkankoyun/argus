@@ -827,4 +827,89 @@ mod tests {
         press(&mut a, KeyCode::Enter);
         assert_eq!(a.view, View::Intel);
     }
+
+    /// §8c signals outside the Intel view: S1 critical alarms (header chip
+    /// and Fleet, at most 3 lines then `+n`), S2 broken ledger (Fleet).
+    #[test]
+    fn critical_alarms_and_broken_ledger_reach_fleet_and_header() {
+        let at = fixture().freshness.at;
+        let alarm = |sev: Severity, hours: i64| IntelAlarm {
+            at: at - hours * 3_600_000,
+            rule: "demo-rule-c".into(),
+            severity: sev,
+            project: "demo".into(),
+            count: None,
+        };
+        // (alarms, ledger ok, header chip, Fleet alarm lines, `+n more`, ledger line)
+        let cases = [
+            (
+                vec![alarm(Severity::Critical, 0)],
+                true,
+                Some("1 critical"),
+                1,
+                None,
+                false,
+            ),
+            (
+                vec![alarm(Severity::Critical, 24)],
+                true,
+                Some("1 critical"),
+                1,
+                None,
+                false,
+            ),
+            (
+                vec![alarm(Severity::Critical, 25)],
+                true,
+                None,
+                0,
+                None,
+                false,
+            ),
+            (vec![alarm(Severity::High, 0)], true, None, 0, None, false),
+            (
+                vec![alarm(Severity::Unknown, 0)],
+                true,
+                None,
+                0,
+                None,
+                false,
+            ),
+            (
+                (0..5).map(|h| alarm(Severity::Critical, h)).collect(),
+                true,
+                Some("5 critical"),
+                3,
+                Some("+2 more critical intel alarms"),
+                false,
+            ),
+            (vec![], false, None, 0, None, true),
+            (vec![], true, None, 0, None, false),
+        ];
+        for (n, (alarms, ok, chip, rows, more, ledger)) in cases.into_iter().enumerate() {
+            let mut i = fixture();
+            i.alarms = alarms;
+            i.freshness.ledger_ok = Some(ok);
+            let mut a = app(Some(feed(Some(i), None)), "en", 0);
+            a.view = View::Fleet;
+            let s = screen(&a, 187, 40);
+            let head = s.lines().next().unwrap();
+            match chip {
+                Some(c) => assert!(head.contains(&format!(" · {c}")), "case {n}: {head}"),
+                None => assert!(!head.contains("critical"), "case {n}: {head}"),
+            }
+            let lines = s
+                .lines()
+                .filter(|l| l.contains("intel: demo-rule-c critical"))
+                .count();
+            assert_eq!(lines, rows, "case {n}:\n{s}");
+            assert_eq!(s.contains("+2 more critical"), more.is_some(), "case {n}");
+            assert_eq!(s.contains("intel: audit ledger broken"), ledger, "case {n}");
+        }
+        // No summary: no chip, no lines.
+        let mut a = app(None, "en", 0);
+        a.view = View::Fleet;
+        let s = screen(&a, 187, 40);
+        assert!(!s.contains("intel:") && !s.lines().next().unwrap().contains("critical"));
+    }
 }
