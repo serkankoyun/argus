@@ -4,6 +4,14 @@
 //! every text is cleaned for the terminal and every id must match a strict
 //! pattern, else the item is dropped and counted.
 
+use std::io::Read;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use super::text::{safe_text, valid_id};
@@ -340,8 +348,328 @@ fn kpi(v: Option<&Value>) -> Kpi {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Running the summary command.
+
+/// The only arguments ever passed: nothing comes from the environment.
+pub const INTEL_ARGV: [&str; 3] = ["intel", "summary", "--json"];
+/// Largest stdout read; one byte more is `too-large`.
+pub const MAX_STDOUT: usize = 256 * 1024;
+/// Longest a fetch may take.
+pub const TIMEOUT: Duration = Duration::from_secs(5);
+/// Time between fetches, and the shortest allowed.
+pub const EVERY: Duration = Duration::from_secs(60);
+pub const MIN_EVERY: Duration = Duration::from_secs(30);
+/// Environment variable naming the command (an absolute path to a file).
+pub const CMD_VAR: &str = "ARGUS_INTEL_CMD";
+
+/// A located summary command: `program args... intel summary --json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntelCommand {
+    pub program: PathBuf,
+    /// Arguments before [`INTEL_ARGV`] (the script, when run through `node`).
+    pub prefix: Vec<PathBuf>,
+}
+
+impl IntelCommand {
+    pub fn argv(&self) -> Vec<std::ffi::OsString> {
+        self.prefix
+            .iter()
+            .map(|p| p.clone().into_os_string())
+            .chain(INTEL_ARGV.iter().map(|a| a.into()))
+            .collect()
+    }
+}
+
+/// Finds the summary command. `env` reads environment variables (injected for
+/// tests). `ARGUS_INTEL_CMD` wins and must be an absolute path to a regular
+/// file (`.mjs`/`.js` files run through `node`); otherwise `orchestra` on
+/// `PATH`, then the usual install places. `Ok(None)`: not installed.
+pub fn find_command(
+    env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<Option<IntelCommand>, &'static str> {
+    let path_dirs: Vec<PathBuf> = env("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    let on_path = |name: &str| -> Option<PathBuf> {
+        let names: Vec<String> = if cfg!(windows) {
+            vec![format!("{name}.exe"), format!("{name}.cmd")]
+        } else {
+            vec![name.to_string()]
+        };
+        path_dirs
+            .iter()
+            .filter(|d| d.is_absolute())
+            .flat_map(|d| names.iter().map(move |n| d.join(n)))
+            .find(|p| p.is_file())
+    };
+    let script = |file: PathBuf| -> Result<Option<IntelCommand>, &'static str> {
+        let is_js = file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("mjs") || e.eq_ignore_ascii_case("js"));
+        if !is_js {
+            return Ok(Some(IntelCommand {
+                program: file,
+                prefix: vec![],
+            }));
+        }
+        match on_path("node") {
+            Some(node) => Ok(Some(IntelCommand {
+                program: node,
+                prefix: vec![file],
+            })),
+            None => Err("not-found"),
+        }
+    };
+    if let Some(raw) = env(CMD_VAR).filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(raw);
+        if !p.is_absolute() {
+            return Err("cmd-invalid");
+        }
+        // Checked at its real location, which is what runs.
+        let real = std::fs::canonicalize(&p).map_err(|_| "cmd-invalid")?;
+        let meta = std::fs::metadata(&real).map_err(|_| "cmd-invalid")?;
+        if !meta.is_file() {
+            return Err("cmd-invalid");
+        }
+        return script(real);
+    }
+    if let Some(p) = on_path("orchestra") {
+        return script(p);
+    }
+    let home = env("HOME")
+        .or_else(|| env("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|h| h.is_absolute());
+    if let Some(home) = home {
+        let bin = home.join(".local/bin/orchestra");
+        if bin.is_file() {
+            return script(bin);
+        }
+        let mjs = home.join(".agent-orchestra/repo/bin/orchestra.mjs");
+        if mjs.is_file() {
+            return script(mjs);
+        }
+    }
+    Ok(None)
+}
+
+/// Runs a located command and returns its stdout, or an error code.
+pub trait Runner: Send + Sync {
+    fn run(&self, cmd: &IntelCommand) -> Result<Vec<u8>, &'static str>;
+}
+
+/// Runs the command without a shell, with no stdin and no stderr, a time
+/// limit and an output limit; the child is killed and reaped on either.
+pub struct CommandRunner {
+    pub timeout: Duration,
+    pub max: usize,
+}
+
+impl Default for CommandRunner {
+    fn default() -> Self {
+        Self {
+            timeout: TIMEOUT,
+            max: MAX_STDOUT,
+        }
+    }
+}
+
+impl Runner for CommandRunner {
+    fn run(&self, cmd: &IntelCommand) -> Result<Vec<u8>, &'static str> {
+        let mut c = Command::new(&cmd.program);
+        c.args(cmd.argv())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: no console window flashes up every minute.
+            c.creation_flags(0x0800_0000);
+        }
+        let mut child = c.spawn().map_err(|_| "spawn")?;
+        let Some(mut out) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("spawn");
+        };
+        let limit = self.max as u64 + 1;
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("argus-intel-read".into())
+            .spawn(move || {
+                let mut buf = Vec::new();
+                let ok = (&mut out).take(limit).read_to_end(&mut buf).is_ok();
+                let _ = tx.send(ok.then_some(buf));
+            })
+            .map_err(|_| "spawn")?;
+        let deadline = Instant::now() + self.timeout;
+        let mut bytes: Option<Option<Vec<u8>>> = None;
+        let mut status = None;
+        loop {
+            if bytes.is_none() {
+                if let Ok(b) = rx.try_recv() {
+                    if b.as_ref().is_some_and(|b| b.len() > self.max) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err("too-large");
+                    }
+                    bytes = Some(b);
+                }
+            }
+            if status.is_none() {
+                status = child.try_wait().ok().flatten();
+            }
+            if let (Some(b), Some(st)) = (&bytes, status) {
+                if !st.success() {
+                    return Err("exit");
+                }
+                return b.clone().ok_or("exit");
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("timeout");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+type Locate = dyn Fn() -> Result<Option<IntelCommand>, &'static str> + Send + Sync;
+
+/// Fetches the summary in the background: at most one fetch at a time, one
+/// every [`EVERY`] (never more often than [`MIN_EVERY`]). A failed fetch keeps
+/// the previous summary and records only an error code.
+pub struct IntelWorker {
+    runner: Arc<dyn Runner>,
+    locate: Arc<Locate>,
+    every: Duration,
+    in_flight: Arc<AtomicBool>,
+    latest: Arc<Mutex<Option<IntelFeed>>>,
+    last_start: Option<Instant>,
+}
+
+impl IntelWorker {
+    /// The real command, found in the process environment.
+    pub fn system() -> Self {
+        Self::new(
+            Arc::new(CommandRunner::default()),
+            Arc::new(|| find_command(&|k| std::env::var_os(k))),
+            EVERY,
+        )
+    }
+
+    pub fn new(runner: Arc<dyn Runner>, locate: Arc<Locate>, every: Duration) -> Self {
+        Self {
+            runner,
+            locate,
+            every: every.max(MIN_EVERY),
+            in_flight: Arc::new(AtomicBool::new(false)),
+            latest: Arc::new(Mutex::new(None)),
+            last_start: None,
+        }
+    }
+
+    pub fn every(&self) -> Duration {
+        self.every
+    }
+
+    /// Starts a fetch when one is due (the first one right away).
+    pub fn tick(&mut self, host: &str) {
+        let due = self.last_start.is_none_or(|t| t.elapsed() >= self.every);
+        if due && self.trigger(host) {
+            self.last_start = Some(Instant::now());
+        }
+    }
+
+    /// Starts a fetch unless one is running; returns whether it started.
+    pub fn trigger(&self, host: &str) -> bool {
+        if self
+            .in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        let (runner, locate, latest, flight) = (
+            self.runner.clone(),
+            self.locate.clone(),
+            self.latest.clone(),
+            self.in_flight.clone(),
+        );
+        let host = host.to_string();
+        let started = thread::Builder::new()
+            .name("argus-intel".into())
+            .spawn(move || {
+                let result = fetch(runner.as_ref(), locate.as_ref());
+                if let Ok(mut g) = latest.lock() {
+                    let prev = g.take();
+                    *g = Some(next_feed(prev, &host, result));
+                }
+                flight.store(false, Ordering::Release);
+            })
+            .is_ok();
+        if !started {
+            self.in_flight.store(false, Ordering::Release);
+        }
+        started
+    }
+
+    /// The latest feed, if a fetch has finished.
+    pub fn feed(&self) -> Option<IntelFeed> {
+        self.latest.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+/// One fetch: locate, run, parse.
+pub fn fetch(runner: &dyn Runner, locate: &Locate) -> Result<Intel, &'static str> {
+    let cmd = locate()?.ok_or("not-found")?;
+    parse(&runner.run(&cmd)?)
+}
+
+/// One fetch right now, for `argus snapshot --intel`.
+pub fn fetch_now(host: &str) -> IntelFeed {
+    let result = fetch(&CommandRunner::default(), &|| {
+        find_command(&|k| std::env::var_os(k))
+    });
+    next_feed(None, host, result)
+}
+
+/// Footer warning for a failed fetch: `(message id, code)`. A missing command
+/// is not a warning (most machines have no orchestrator); the Intel view says so.
+pub fn warning(feed: &IntelFeed) -> Option<(String, String)> {
+    feed.error
+        .as_deref()
+        .filter(|c| *c != "not-found")
+        .map(|c| ("warn-intel".to_string(), c.to_string()))
+}
+
+/// The feed after a fetch: new data replaces the old; an error keeps it.
+pub fn next_feed(
+    prev: Option<IntelFeed>,
+    host: &str,
+    result: Result<Intel, &'static str>,
+) -> IntelFeed {
+    let prev = prev.unwrap_or_default();
+    let (error, data) = match result {
+        Ok(i) => (None, Some(i)),
+        Err(code) => (Some(code.to_string()), prev.data),
+    };
+    IntelFeed {
+        host: host.to_string(),
+        fetched_at: now_millis(),
+        seq: prev.seq + 1,
+        error,
+        data,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/intel/summary-v1.json");
@@ -565,5 +893,246 @@ mod tests {
             .map(|(n, _)| n)
             .collect();
         assert!(wrong.is_empty(), "cases {wrong:?}");
+    }
+
+    #[test]
+    fn argv_is_fixed() {
+        let direct = IntelCommand {
+            program: "/opt/x/orchestra".into(),
+            prefix: vec![],
+        };
+        assert_eq!(direct.argv(), ["intel", "summary", "--json"]);
+        let node = IntelCommand {
+            program: "/usr/bin/node".into(),
+            prefix: vec!["/opt/x/orchestra.mjs".into()],
+        };
+        assert_eq!(
+            node.argv(),
+            ["/opt/x/orchestra.mjs", "intel", "summary", "--json"]
+        );
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("argus-intel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn find_command_order_and_checks() {
+        let root = temp("find");
+        let file = |rel: &str| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+            p
+        };
+        let exe = |n: &str| {
+            if cfg!(windows) {
+                format!("{n}.exe")
+            } else {
+                n.to_string()
+            }
+        };
+        let tool = file("tool/run");
+        let mjs = file("tool/orchestra.mjs");
+        let node = file(&format!("nodebin/{}", exe("node")));
+        let on_path = file(&format!("pathbin/{}", exe("orchestra")));
+        let local = file("home1/.local/bin/orchestra");
+        let repo = file("home2/.agent-orchestra/repo/bin/orchestra.mjs");
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        let s = |p: &Path| p.as_os_str().to_owned();
+        let join = |ps: &[&Path]| std::env::join_paths(ps.iter().map(|p| p.to_path_buf())).unwrap();
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap();
+        type Want = Result<Option<IntelCommand>, &'static str>;
+        let cmd = |program: PathBuf, prefix: Vec<PathBuf>| -> Want {
+            Ok(Some(IntelCommand { program, prefix }))
+        };
+        // (variables, expected)
+        let cases: Vec<(Vec<(&str, std::ffi::OsString)>, Want)> = vec![
+            (vec![(CMD_VAR, "relative/run".into())], Err("cmd-invalid")),
+            (vec![(CMD_VAR, s(&root.join("tool")))], Err("cmd-invalid")),
+            (
+                vec![(CMD_VAR, s(&root.join("missing")))],
+                Err("cmd-invalid"),
+            ),
+            (vec![(CMD_VAR, s(&tool))], cmd(canon(&tool), vec![])),
+            (
+                vec![(CMD_VAR, s(&mjs)), ("PATH", join(&[&root.join("nodebin")]))],
+                cmd(node.clone(), vec![canon(&mjs)]),
+            ),
+            (vec![(CMD_VAR, s(&mjs))], Err("not-found")),
+            // The variable wins over PATH.
+            (
+                vec![
+                    (CMD_VAR, s(&tool)),
+                    ("PATH", join(&[&root.join("pathbin")])),
+                ],
+                cmd(canon(&tool), vec![]),
+            ),
+            (
+                vec![("PATH", join(&[&root.join("empty"), &root.join("pathbin")]))],
+                cmd(on_path.clone(), vec![]),
+            ),
+            (
+                vec![("HOME", s(&root.join("home1")))],
+                cmd(local.clone(), vec![]),
+            ),
+            (
+                vec![
+                    ("HOME", s(&root.join("home2"))),
+                    ("PATH", join(&[&root.join("nodebin")])),
+                ],
+                cmd(node.clone(), vec![repo.clone()]),
+            ),
+            (vec![("HOME", s(&root.join("empty")))], Ok(None)),
+            (vec![], Ok(None)),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .enumerate()
+            .filter(|(_, (vars, want))| {
+                let got =
+                    find_command(&|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()));
+                &got != want
+            })
+            .map(|(n, _)| n)
+            .collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(wrong.is_empty(), "cases {wrong:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runner_limits() {
+        let sh = |script: &str| IntelCommand {
+            program: "/bin/sh".into(),
+            prefix: vec!["-c".into(), script.into()],
+        };
+        let quick = CommandRunner {
+            timeout: Duration::from_millis(300),
+            max: MAX_STDOUT,
+        };
+        let t0 = Instant::now();
+        assert_eq!(quick.run(&sh("sleep 5")), Err("timeout"));
+        assert!(
+            t0.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            t0.elapsed()
+        );
+        // An endless writer is cut at the limit, not at the timeout.
+        let t0 = Instant::now();
+        assert_eq!(quick.run(&sh("yes")), Err("too-large"));
+        assert!(t0.elapsed() < Duration::from_millis(1500));
+        let full = CommandRunner::default();
+        let bytes = |n: usize| sh(&format!("head -c {n} /dev/zero"));
+        assert_eq!(full.run(&bytes(MAX_STDOUT + 1)), Err("too-large"));
+        assert_eq!(
+            full.run(&bytes(MAX_STDOUT)).map(|b| b.len()),
+            Ok(MAX_STDOUT)
+        );
+        assert_eq!(full.run(&sh("exit 3")), Err("exit"));
+        assert_eq!(full.run(&sh("printf '{}'")), Ok(b"{}".to_vec()));
+        // stdin is closed: a command that reads it ends at once.
+        assert_eq!(full.run(&sh("cat; printf ok")), Ok(b"ok".to_vec()));
+        let missing = IntelCommand {
+            program: "/nonexistent/orchestra".into(),
+            prefix: vec![],
+        };
+        assert_eq!(full.run(&missing), Err("spawn"));
+    }
+
+    /// Counts runs and returns the fixture after a pause.
+    struct Slow(
+        std::sync::atomic::AtomicUsize,
+        Duration,
+        Result<Vec<u8>, &'static str>,
+    );
+
+    impl Runner for Slow {
+        fn run(&self, _: &IntelCommand) -> Result<Vec<u8>, &'static str> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            thread::sleep(self.1);
+            self.2.clone()
+        }
+    }
+
+    fn located() -> Arc<Locate> {
+        Arc::new(|| {
+            Ok(Some(IntelCommand {
+                program: "/x".into(),
+                prefix: vec![],
+            }))
+        })
+    }
+
+    fn wait_for(w: &IntelWorker, seq: u64) -> IntelFeed {
+        let t0 = Instant::now();
+        loop {
+            if let Some(f) = w.feed().filter(|f| f.seq >= seq) {
+                return f;
+            }
+            assert!(t0.elapsed() < Duration::from_secs(5), "no feed");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn single_flight_and_interval_floor() {
+        let runner = Arc::new(Slow(
+            Default::default(),
+            Duration::from_millis(200),
+            Ok(FIXTURE.as_bytes().to_vec()),
+        ));
+        let w = IntelWorker::new(runner.clone(), located(), Duration::from_secs(1));
+        assert_eq!(w.every(), MIN_EVERY);
+        let started = (0..10).filter(|_| w.trigger("h")).count();
+        assert_eq!(started, 1);
+        let f = wait_for(&w, 1);
+        assert_eq!(runner.0.load(Ordering::SeqCst), 1);
+        assert_eq!((f.host.as_str(), f.error.as_deref()), ("h", None));
+        assert!(f.data.is_some());
+        // tick: the first fetch is due at once, the next one only after `every`.
+        let mut w = IntelWorker::new(runner.clone(), located(), EVERY);
+        w.tick("h");
+        wait_for(&w, 1);
+        for _ in 0..5 {
+            w.tick("h");
+        }
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(runner.0.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn failures_keep_the_last_summary_and_only_a_code() {
+        // Not installed: no data and the code only.
+        let none: Arc<Locate> = Arc::new(|| Ok(None));
+        let fail = Arc::new(Slow(Default::default(), Duration::ZERO, Err("exit")));
+        let w = IntelWorker::new(fail.clone(), none, EVERY);
+        w.trigger("h");
+        let f = wait_for(&w, 1);
+        assert_eq!(
+            (f.error.as_deref(), f.data.is_none()),
+            (Some("not-found"), true)
+        );
+        assert_eq!(fail.0.load(Ordering::SeqCst), 0);
+        // A good summary, then failures: the data stays, the error is a code.
+        let good = next_feed(None, "h", parse(FIXTURE.as_bytes()));
+        for code in [
+            "timeout",
+            "too-large",
+            "bad-json",
+            "version",
+            "exit",
+            "spawn",
+        ] {
+            let f = next_feed(Some(good.clone()), "h", Err(code));
+            assert_eq!(f.error.as_deref(), Some(code));
+            assert_eq!(f.data, good.data);
+            assert_eq!(f.seq, good.seq + 1);
+        }
+        let bad = next_feed(Some(good.clone()), "h", parse(b"\x1b]0;evil\x07"));
+        assert_eq!(bad.error.as_deref(), Some("bad-json"));
     }
 }

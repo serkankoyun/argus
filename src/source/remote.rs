@@ -87,6 +87,13 @@ pub fn decode_frame(line: &str, todos: bool, account: bool) -> serde_json::Resul
     Ok(f)
 }
 
+/// Drops the intel summary unless it was asked for (defence in depth).
+pub fn strip_intel(snap: &mut Snapshot, intel: bool) {
+    if !intel {
+        snap.intel = None;
+    }
+}
+
 /// Drops todo items a remote sent without being asked (defence in depth).
 pub fn strip_todos(snap: &mut Snapshot, todos: bool) {
     if !todos {

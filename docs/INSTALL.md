@@ -396,6 +396,31 @@ uses an API key, or is not signed in, shows "API key / not signed in".
   `argus --no-account` turns it off for this machine and for remote hosts (also those
   added with `:connect`).
 
+### Intel summary
+
+If an orchestrator that produces an intel summary is installed, Argus reads it on this
+machine: it runs `orchestra intel summary --json` (summary format version 1) once at start and
+then every 60 seconds in the background.
+
+- **Which command:** `ARGUS_INTEL_CMD` when set — an absolute path to a regular file
+  (checked at its real location; a `.mjs` or `.js` file runs through `node` from `PATH`);
+  otherwise `orchestra` on `PATH` (`orchestra.exe` or `orchestra.cmd` on Windows), then
+  `~/.local/bin/orchestra`, then `~/.agent-orchestra/repo/bin/orchestra.mjs` through `node`.
+  The arguments are always exactly `intel summary --json`; nothing else from the environment
+  is passed, and no shell is involved.
+- **Limits:** one fetch at a time, at most 5 seconds and 256 KiB of output; the command gets
+  no input and its error output is discarded. A fetch that fails keeps the previous summary
+  (marked stale) and reports only a short code: `timeout`, `too-large`, `bad-json`,
+  `version`, `exit`, `spawn`, `cmd-invalid` or `not-found`. Every failure except `not-found`
+  also shows in the footer.
+- **Untrusted input:** unknown fields are ignored and missing ones shown as `—`; lists are
+  capped (50 open findings and radar items, 20 alarms and decisions, 16 readiness checks), ids
+  must be plain (`A-Z a-z 0-9 . _ : -`, up to 64 characters) or the item is dropped and
+  counted, and every text is cut and cleaned of control, escape, bidi and invisible
+  characters before it reaches the screen. Radar links are not kept.
+- **Off switch:** `argus --no-intel` never runs the command. `argus snapshot` leaves the
+  summary out unless you add `argus snapshot --intel` (one fetch, then printed).
+
 ## 4. Watching remote machines over SSH (optional)
 
 Argus reuses your own `ssh`, so everything in `~/.ssh/config` works (aliases, keys,
@@ -505,6 +530,15 @@ running inside their lead's process) were hidden after 5 quiet minutes. Update t
 meanwhile press `f` to show them, or `H` to see what Argus considered finished. Background
 subagents ("Async agent launched successfully") were also marked finished the moment they
 started. v0.1.6 says when sessions are hidden instead of "No recent Claude Code sessions".
+
+**The Intel view says "No intel data"** — the reason follows the message. `orchestra` not
+found: install the orchestrator or point `ARGUS_INTEL_CMD` at it with an absolute path
+(`export ARGUS_INTEL_CMD=/opt/tools/orchestra`; on Windows
+`setx ARGUS_INTEL_CMD C:\tools\orchestra.cmd`), then restart Argus. `cmd-invalid`: the
+variable is not an absolute path to an existing file. `timeout`, `exit`, `bad-json`: run
+`orchestra intel summary --json` yourself and check that it prints JSON within 5 seconds.
+`version`: the orchestrator writes a summary version this Argus does not read; update Argus.
+`too-large`: the summary is over 256 KiB. With `--no-intel` the view says that intel is off.
 
 **`T` (or `H`) acts like `t` on Windows** — Some terminals send Shift+letter as the lowercase
 letter plus Shift, so `T` cycled the team filter instead of opening Teams. Fixed in v0.1.6;

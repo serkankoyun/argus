@@ -285,6 +285,7 @@ act-install = paket kuruyor
 act-wait = bekliyor
 act-inspect = dosyalara bakıyor
 warn-teams-file = teams_file { $arg } yok: oradaki ekip kodları ve adları kullanılmıyor
+warn-intel = Intel özeti alınamadı ({ $arg }); Sorun giderme bölümüne bakın
 teams-idle = biten ekipler
 teams-coordinator = Koordinatör
 teams-roles = Roller

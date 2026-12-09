@@ -114,6 +114,8 @@ pub struct App {
     pub queue_sel: Option<String>,
     /// Whether this machine reads tasks/todo.md (off with `--no-todos`).
     pub todos_enabled: bool,
+    /// Whether this machine fetches the intel summary (off with `--no-intel`).
+    pub intel_enabled: bool,
 }
 
 /// Time windows of the Lanes view, in ms (cycled with `z`).
@@ -149,6 +151,7 @@ impl App {
             queue: Queue::default(),
             queue_sel: None,
             todos_enabled: true,
+            intel_enabled: true,
         }
     }
 

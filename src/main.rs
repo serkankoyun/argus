@@ -67,6 +67,10 @@ struct Cli {
     #[arg(long, global = true)]
     no_account: bool,
 
+    /// Do not run the orchestrator's `intel summary` command on this machine.
+    #[arg(long, global = true)]
+    no_intel: bool,
+
     /// Show the last key Argus received in the footer (for troubleshooting).
     #[arg(long)]
     debug_keys: bool,
@@ -110,6 +114,9 @@ enum Cmd {
         /// pasted into issues and scripts).
         #[arg(long)]
         todos: bool,
+        /// Include the orchestrator's intel summary (one fetch; left out by default).
+        #[arg(long)]
+        intel: bool,
     },
 }
 
@@ -120,6 +127,20 @@ fn local_todos(cli: &Cli) -> bool {
         Some(Cmd::Snapshot { todos, .. }) => *todos && !cli.no_todos,
         _ => !cli.no_todos,
     }
+}
+
+/// Whether this machine's intel summary is fetched: in the background in the
+/// TUI unless `--no-intel`; `snapshot` fetches it once, only with `--intel`.
+fn local_intel(cli: &Cli) -> bool {
+    match &cli.command {
+        Some(Cmd::Snapshot { .. }) => false,
+        _ => !cli.no_intel,
+    }
+}
+
+/// Whether `argus snapshot` includes the intel summary.
+fn snapshot_intel(cli: &Cli) -> bool {
+    matches!(&cli.command, Some(Cmd::Snapshot { intel: true, .. })) && !cli.no_intel
 }
 
 const FRAME: Duration = Duration::from_millis(50);
@@ -174,7 +195,8 @@ fn main() -> Result<()> {
             sources.push(Box::new(
                 ClaudeSource::new(claude_dir)
                     .with_todos(local_todos(&cli))
-                    .with_account(!cli.no_account),
+                    .with_account(!cli.no_account)
+                    .with_intel(local_intel(&cli)),
             ));
         }
         for h in &cli.hosts {
@@ -187,13 +209,15 @@ fn main() -> Result<()> {
         // Always multi, so hosts can be added at runtime with `:connect`.
         Box::new(MultiSource::new(sources, cli.remote_todos, !cli.no_account))
     };
-    if let Some(Cmd::Snapshot { wait, todos }) = cli.command {
-        return print_snapshot(source, wait, todos);
+    if let Some(Cmd::Snapshot { wait, todos, .. }) = cli.command {
+        let local = !cli.no_local || cli.hosts.is_empty();
+        return print_snapshot(source, wait, todos, snapshot_intel(&cli) && local);
     }
     let channels = source::spawn(source, POLL);
     let mut app = App::new(i18n, channels, cli.demo);
     app.debug_keys = cli.debug_keys;
     app.todos_enabled = cli.demo || !cli.no_todos;
+    app.intel_enabled = cli.demo || !cli.no_intel;
 
     let mut terminal = ratatui::init();
     let _ = execute!(std::io::stdout(), EnableMouseCapture);
@@ -276,7 +300,7 @@ fn init(claude_dir: &std::path::Path, write: bool, lang: Option<&str>) -> Result
     Ok(())
 }
 
-fn print_snapshot(mut source: Box<dyn Source>, wait: u64, todos: bool) -> Result<()> {
+fn print_snapshot(mut source: Box<dyn Source>, wait: u64, todos: bool, intel: bool) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(wait);
     let mut snap = source.poll();
     while Instant::now() < deadline {
@@ -286,6 +310,12 @@ fn print_snapshot(mut source: Box<dyn Source>, wait: u64, todos: bool) -> Result
     // Remote todo items too (asked for with --remote-todos) stay out unless
     // `--todos` is given.
     source::remote::strip_todos(&mut snap, todos);
+    // One synchronous fetch, only when asked for.
+    source::remote::strip_intel(&mut snap, intel);
+    if intel {
+        let host = sysinfo::System::host_name().unwrap_or_else(|| "local".into());
+        snap.intel = Some(source::intel::fetch_now(&host));
+    }
     use std::io::Write;
     // A closed pipe (`argus snapshot | head`) is not an error.
     let mut out = std::io::stdout().lock();
@@ -408,5 +438,40 @@ mod tests {
         };
         source::remote::strip_todos(&mut snap, false);
         assert!(snap.todos.is_empty());
+    }
+
+    #[test]
+    fn snapshot_leaves_intel_out_unless_asked() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).unwrap();
+        // (arguments, background fetch, snapshot fetch)
+        let cases: [(&[&str], bool, bool); 6] = [
+            (&["argus"], true, false),
+            (&["argus", "--no-intel"], false, false),
+            (&["argus", "snapshot"], false, false),
+            (&["argus", "snapshot", "--intel"], false, true),
+            (
+                &["argus", "--no-intel", "snapshot", "--intel"],
+                false,
+                false,
+            ),
+            (&["argus", "collect"], true, false),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter(|(args, bg, snap)| {
+                let cli = parse(args);
+                (local_intel(&cli), snapshot_intel(&cli)) != (*bg, *snap)
+            })
+            .map(|(args, _, _)| args.join(" "))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        // The printed snapshot drops a summary a source returned.
+        let mut snap = crate::model::Snapshot {
+            intel: Some(crate::model::IntelFeed::default()),
+            ..Default::default()
+        };
+        source::remote::strip_intel(&mut snap, false);
+        assert!(snap.intel.is_none());
+        assert!(!serde_json::to_string(&snap).unwrap().contains("intel"));
     }
 }

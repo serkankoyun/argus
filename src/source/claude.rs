@@ -51,6 +51,8 @@ pub struct ClaudeSource {
     todos: Option<super::todos::TodoReader>,
     /// Reads the signed-in Claude account when on (see [`Self::with_account`]).
     account: Option<super::account::AccountReader>,
+    /// Fetches the orchestrator's intel summary when on (see [`Self::with_intel`]).
+    intel: Option<super::intel::IntelWorker>,
 }
 
 impl ClaudeSource {
@@ -66,7 +68,15 @@ impl ClaudeSource {
             host_name: String::new(),
             todos: None,
             account: None,
+            intel: None,
         }
+    }
+
+    /// Turns fetching the orchestrator's intel summary on or off (a bounded
+    /// background command, see `source::intel`).
+    pub fn with_intel(mut self, on: bool) -> Self {
+        self.intel = on.then(super::intel::IntelWorker::system);
+        self
     }
 
     /// Turns reading the signed-in Claude account (organization, plan and a
@@ -217,6 +227,13 @@ impl Source for ClaudeSource {
             snap.todos = reader.read(&files, now);
             for f in &mut snap.todos {
                 f.host = host.name.clone();
+            }
+        }
+        if let Some(worker) = self.intel.as_mut() {
+            worker.tick(&host.name);
+            snap.intel = worker.feed();
+            if let Some(w) = snap.intel.as_ref().and_then(super::intel::warning) {
+                snap.warnings.push(w);
             }
         }
         snap.hosts = vec![Host {

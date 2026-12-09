@@ -28,6 +28,7 @@ conversation between your agents.
 - **"Who asks whom for what"** — every open request, who is waiting on whom, and for how long
 - **Full metrics** — tokens, cache hits, context window, cost, throughput, tool calls, files touched
 - **Model and account at a glance** — a short model label (`opus-5.5`, `sonnet-5.5`; other model names are shown as they are, `?` when empty) next to each agent, and per machine the Claude account it is signed in with (organization, plan, masked email such as `d***@example.com`); `--no-account` turns the account off
+- **Intel summary** — when an orchestrator with `orchestra intel summary --json` is installed, Argus runs it every minute (no shell, 5 s and 256 KiB limits, every text cleaned); `ARGUS_INTEL_CMD` names the command, `--no-intel` turns it off
 - **Remote machines over SSH** — `:connect prod-1` and the collector installs itself; no ports to open
 - **Drive your agents** — start new Claude Code runs, message running agents, approve permission requests
 - **Multilingual UI** — English and Turkish today; translations welcome
@@ -99,6 +100,7 @@ argus --demo               # explore the UI with sample data
 argus --lang tr            # force a UI language (default: system locale)
 argus --claude-dir <DIR>   # read another Claude config dir (default: ~/.claude)
 argus --no-account         # do not read or show the Claude account of any machine
+argus --no-intel           # do not run the orchestrator's intel summary command
 ```
 
 | Key | Action |
