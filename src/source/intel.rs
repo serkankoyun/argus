@@ -476,6 +476,11 @@ pub fn find_command(
         }
     };
     if let Some(raw) = env(CMD_VAR).filter(|v| !v.is_empty()) {
+        // A trailing separator names a directory; macOS would still resolve it to the file.
+        let last = raw.as_encoded_bytes().last().copied();
+        if last == Some(b'/') || (cfg!(windows) && last == Some(b'\\')) {
+            return Err("cmd-invalid");
+        }
         let p = PathBuf::from(raw);
         if !p.is_absolute() {
             return Err("cmd-invalid");
