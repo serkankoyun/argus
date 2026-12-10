@@ -534,6 +534,7 @@ impl Source for DemoSource {
         // translated labels).
         snap.delivery_loop = crate::delivery::parse_loop(DEMO_LOOP);
         snap.todos = demo_todos(now);
+        snap.intel = Some(demo_intel(now, self.lang));
 
         push_metrics(&mut self.metrics, el);
         snap.metrics = self.metrics.clone();
@@ -623,6 +624,209 @@ fn demo_todos(now: Millis) -> Vec<TodoFile> {
 }
 
 /// Runs an orchestrator would keep in `runs/`, at different stages.
+/// A synthetic intel summary: generic rules and projects, one critical alarm.
+pub fn demo_intel(now: Millis, lang: usize) -> IntelFeed {
+    let min = |m: i64| now - m * 60_000;
+    let tr = lang == 1;
+    let pick = |en: &str, t: &str| if tr { t.to_string() } else { en.to_string() };
+    let finding = |id: &str,
+                   rule: &str,
+                   sev: Severity,
+                   project: &str,
+                   subject: String,
+                   seen: i64,
+                   count: u64| Finding {
+        id: id.into(),
+        rule: rule.into(),
+        severity: sev,
+        project: project.into(),
+        subject,
+        first_seen: min(seen + 600),
+        last_seen: min(seen),
+        count,
+        muted: false,
+    };
+    let mut data = Intel {
+        generated_at: min(4),
+        shadow: true,
+        digest: Digest {
+            from: min(24 * 60 + 4),
+            to: min(4),
+            open_count: Some(5),
+            opened: 3,
+            closed: 2,
+            k1: Kpi {
+                value: Some(0.18),
+                target: Some(0.2),
+            },
+            k2: Kpi {
+                value: Some(1.0),
+                target: Some(0.0),
+            },
+            false_positive: Kpi {
+                value: Some(0.08),
+                target: None,
+            },
+            fp_labelled: Some(12),
+            actions: Some(4),
+            actions_by: Some([2, 1, 1]),
+            decisions: vec![
+                Decision {
+                    id: "d-7".into(),
+                    subject: pick(
+                        "Raise the retry limit for the demo queue",
+                        "Demo kuyruğu için yeniden deneme sınırını artır",
+                    ),
+                    project: "web-shop".into(),
+                    severity: Severity::High,
+                    since: min(95),
+                },
+                Decision {
+                    id: "d-9".into(),
+                    subject: pick(
+                        "Mute the noisy lint rule for one week",
+                        "Gürültülü lint kuralını bir hafta sustur",
+                    ),
+                    project: "api".into(),
+                    severity: Severity::Low,
+                    since: min(30),
+                },
+            ],
+        },
+        open: vec![
+            finding(
+                "f-41",
+                "secret-in-diff",
+                Severity::Critical,
+                "api",
+                pick(
+                    "Token-shaped string in a staged diff",
+                    "Hazırlanan farkta belirteç biçimli metin",
+                ),
+                12,
+                1,
+            ),
+            finding(
+                "f-38",
+                "rework-loop",
+                Severity::High,
+                "web-shop",
+                pick(
+                    "Third QA round on the checkout run",
+                    "Ödeme akışında üçüncü QA turu",
+                ),
+                40,
+                3,
+            ),
+            finding(
+                "f-35",
+                "stale-branch",
+                Severity::Medium,
+                "api",
+                pick("Worktree idle for 3 days", "Çalışma ağacı 3 gündür boşta"),
+                180,
+                2,
+            ),
+            finding(
+                "f-30",
+                "flaky-test",
+                Severity::Medium,
+                "web-shop",
+                pick(
+                    "Test passed on retry twice today",
+                    "Test bugün iki kez yeniden denemede geçti",
+                ),
+                300,
+                2,
+            ),
+            finding(
+                "f-22",
+                "doc-drift",
+                Severity::Low,
+                "docs",
+                pick(
+                    "README lists a removed flag",
+                    "README kaldırılmış bir bayrağı listeliyor",
+                ),
+                900,
+                1,
+            ),
+        ],
+        readiness: (0..7)
+            .map(|n| Readiness {
+                id: format!("R{n}"),
+                ok: n != 5,
+                code: if n == 5 {
+                    "alarm-route-missing".into()
+                } else {
+                    "ok".into()
+                },
+            })
+            .collect(),
+        radar: Radar {
+            config_ok: Some(true),
+            state_ok: Some(true),
+            sources: vec!["example-feed".into()],
+            items: vec![
+                RadarItem {
+                    id: "rd-3".into(),
+                    ts: min(200),
+                    source: "example-feed".into(),
+                    date: "2026-12-08".into(),
+                    relevance: Some(0.9),
+                    topics: vec!["cli".into(), "release".into()],
+                    version: "2.4.0".into(),
+                    sha: "0a1b2c3".into(),
+                },
+                RadarItem {
+                    id: "rd-2".into(),
+                    ts: min(1500),
+                    source: "example-feed".into(),
+                    date: "2026-12-07".into(),
+                    relevance: Some(0.5),
+                    topics: vec!["docs".into()],
+                    ..Default::default()
+                },
+            ],
+            item_count: Some(2),
+            last24h: Some(1),
+            ..Default::default()
+        },
+        alarms: vec![
+            IntelAlarm {
+                at: min(12),
+                rule: "secret-in-diff".into(),
+                severity: Severity::Critical,
+                project: "api".into(),
+                count: Some(1),
+            },
+            IntelAlarm {
+                at: min(40),
+                rule: "rework-loop".into(),
+                severity: Severity::High,
+                project: "web-shop".into(),
+                count: Some(3),
+            },
+        ],
+        freshness: Freshness {
+            at: min(4),
+            ledger_ok: Some(true),
+            ledger_count: Some(128),
+            ledger_breaks: Some(0),
+        },
+        inbox_open: Some(2),
+        ..Default::default()
+    };
+    super::intel::clean(&mut data);
+    IntelFeed {
+        host: "prod-1".into(),
+        fetched_at: min(1),
+        seq: 1,
+        error: None,
+        data: Some(data),
+    }
+}
+
 fn demo_runs(now: Millis) -> Vec<Run> {
     use StageStatus::*;
     let min = 60_000;

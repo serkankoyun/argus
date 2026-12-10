@@ -7,6 +7,7 @@ mod delivery;
 mod fleet;
 mod graph;
 mod history;
+mod intel;
 mod lanes;
 mod layout;
 mod overview;
@@ -52,6 +53,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         View::Teams => teams::draw(frame, body, app),
         View::History => history::draw(frame, body, app),
         View::Queue => queue::draw(frame, body, app),
+        View::Intel => intel::draw(frame, body, app),
         View::Delivery => delivery::draw(frame, body, app),
     }
     draw_footer(frame, footer, app);
@@ -124,6 +126,20 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
             Style::new().fg(RED),
         ));
     }
+    // Critical intel alarms of the last 24 hours, whatever the view.
+    let critical = intel::critical_count(app);
+    if critical > 0 {
+        spans.push(Span::styled(
+            format!(
+                " · {}",
+                app.i18n.t_args(
+                    "header-intel-critical",
+                    &[("n", critical.to_string().as_str())]
+                )
+            ),
+            Style::new().fg(RED).add_modifier(Modifier::BOLD),
+        ));
+    }
     spans.extend([
         Span::styled("  │  ", Style::new().fg(DIM)),
         Span::raw(format!("${:.2}  ", s.total_cost())),
@@ -155,11 +171,12 @@ fn tab_titles(app: &App, width: u16) -> Vec<String> {
             10 => "t".to_string(),
             11 => "H".to_string(),
             12 => "b".to_string(),
-            13 => "d".to_string(),
+            13 => "i".to_string(),
+            14 => "d".to_string(),
             _ => (i + 1).to_string(),
         })
         .collect();
-    let names: Vec<String> = View::ALL.iter().map(|v| app.i18n.t(v.key())).collect();
+    let names: Vec<String> = View::ALL.iter().map(|v| app.view_name(*v)).collect();
     let keep = |i: usize| i == app.view.index() || View::ALL[i] == View::Queue;
     let titles = |cap: Option<usize>| -> Vec<String> {
         keys.iter()
@@ -444,6 +461,8 @@ mod tests {
         app.view = View::History;
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.view, View::Queue);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(app.view, View::Intel);
         press(&mut app, KeyCode::Tab);
         assert_eq!(app.view, View::Delivery);
         press(&mut app, KeyCode::Tab);

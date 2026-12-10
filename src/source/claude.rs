@@ -52,6 +52,8 @@ pub struct ClaudeSource {
     todos: Option<super::todos::TodoReader>,
     /// Reads the signed-in Claude account when on (see [`Self::with_account`]).
     account: Option<super::account::AccountReader>,
+    /// Fetches the orchestrator's intel summary when on (see [`Self::with_intel`]).
+    intel: Option<super::intel::IntelWorker>,
 }
 
 impl ClaudeSource {
@@ -67,7 +69,15 @@ impl ClaudeSource {
             host_name: String::new(),
             todos: None,
             account: None,
+            intel: None,
         }
+    }
+
+    /// Turns fetching the orchestrator's intel summary on or off (a bounded
+    /// background command, see `source::intel`).
+    pub fn with_intel(mut self, on: bool) -> Self {
+        self.intel = on.then(super::intel::IntelWorker::system);
+        self
     }
 
     /// Turns reading the signed-in Claude account (organization, plan and a
@@ -219,6 +229,13 @@ impl Source for ClaudeSource {
             snap.todos = reader.read(&files, now);
             for f in &mut snap.todos {
                 f.host = host.name.clone();
+            }
+        }
+        if let Some(worker) = self.intel.as_mut() {
+            worker.tick(&host.name);
+            snap.intel = worker.feed();
+            if let Some(w) = snap.intel.as_ref().and_then(super::intel::warning) {
+                snap.warnings.push(w);
             }
         }
         snap.hosts = vec![Host {
@@ -1693,7 +1710,7 @@ fn cap_chars(s: &str, n: usize) -> String {
 }
 
 /// A timestamp written as RFC 3339 text or as epoch milliseconds.
-fn time_of(v: &Value) -> Option<Millis> {
+pub fn time_of(v: &Value) -> Option<Millis> {
     match v {
         Value::Number(n) => n.as_i64().filter(|ms| *ms > 0),
         Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)
@@ -2118,7 +2135,7 @@ mod tests {
             snapshot: snap,
         })
         .unwrap();
-        let f = super::super::remote::decode_frame(&line, false, true).unwrap();
+        let f = super::super::remote::decode_frame(&line, false, true, false).unwrap();
         let all = serde_json::to_string(&f.snapshot).unwrap();
         assert!(!all.contains(SECRET), "{all}");
         // A collector that predates the masking sends the raw command.
@@ -2159,7 +2176,7 @@ mod tests {
             snapshot: old,
         })
         .unwrap();
-        let f = super::super::remote::decode_frame(&line, false, true).unwrap();
+        let f = super::super::remote::decode_frame(&line, false, true, false).unwrap();
         let all = serde_json::to_string(&f.snapshot).unwrap();
         assert!(!all.contains(SECRET), "{cmd:?}: {all}");
     }
@@ -2423,8 +2440,8 @@ agy -p SECRET",
 
     #[test]
     fn liveness_and_message_settling() {
-        let live = vec![PathBuf::from("/home/me/work/Claimer")];
-        assert!(is_alive("/home/me/work/Claimer/platform", &live));
+        let live = vec![PathBuf::from("/home/me/work/Acme")];
+        assert!(is_alive("/home/me/work/Acme/platform", &live));
         assert!(!is_alive("/home/me/work/Other", &live));
         assert!(!is_alive("/home/me/x", &[PathBuf::from("/home/me")]));
         let msg = |ts, from: &str, to: &str| Message {

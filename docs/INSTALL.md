@@ -410,6 +410,51 @@ uses an API key, or is not signed in, shows "API key / not signed in".
   `argus --no-account` turns it off for this machine and for remote hosts (also those
   added with `:connect`).
 
+### Intel summary
+
+If an orchestrator that produces an intel summary is installed, Argus reads it on this
+machine: it runs `orchestra intel summary --json` (summary format version 1) once at start and
+then every 60 seconds in the background.
+
+- **Which command:** `ARGUS_INTEL_CMD` when set — an absolute path to a regular file
+  (checked at its real location; a `.mjs` or `.js` file runs through `node` from `PATH`);
+  otherwise `orchestra` on `PATH` (`orchestra.exe` or `orchestra.cmd` on Windows), then
+  `~/.local/bin/orchestra`, then `~/.agent-orchestra/repo/bin/orchestra.mjs` through `node`.
+  The arguments are always exactly `intel summary --json`; nothing else from the environment
+  is passed, and no shell is involved.
+- **Limits:** one fetch at a time, at most 5 seconds and 256 KiB of output; the command gets
+  no input and its error output is discarded. A fetch that fails keeps the previous summary
+  (marked stale) and reports only a short code: `timeout`, `too-large`, `bad-json`,
+  `version`, `exit`, `spawn`, `cmd-invalid` or `not-found`. Every failure except `not-found`
+  also shows in the footer.
+- **Untrusted input:** unknown fields are ignored and missing ones shown as `—`; lists are
+  capped (50 open findings and radar items, 20 alarms and decisions, 16 readiness checks), ids
+  must be plain (`A-Z a-z 0-9 . _ : -`, up to 64 characters) or the item is dropped and
+  counted, and every text is cut and cleaned of control, escape, bidi and invisible
+  characters before it reaches the screen. Radar links are not kept.
+- **The Intel view (`i`, `:view intel`, `tab` or a click on its tab):** a header with the
+  host, how long ago the summary was made and its tags (`shadow`, `stopped`, `stale`,
+  `ledger broken`, `truncated`, items left out); one line with open findings, opened and
+  closed in the window, K1 (share of rejected verdicts against its target), K2, false
+  positives (FP), actions and the inbox; then the open findings (most severe first, then the
+  most recent), decisions waiting, the readiness checks (R0–R6, failing ones with their code),
+  the alarms of the last 24 hours and the radar. From 100 columns the sections sit in two
+  columns. A value the summary does not carry shows as `—`. The summary counts as **stale**
+  when its freshness mark is more than 30 minutes old or its audit ledger is broken. It is
+  read only: Argus never writes back. `F12` stays History. `argus --demo` shows a synthetic
+  summary.
+- **Outside the view:** critical alarms of the last 24 hours show on every view as a red
+  `· 1 critical` in the header and as red lines in Fleet's alerts (the 3 newest, then
+  `+n more`); a broken audit ledger is a red Fleet line too. High or older alarms, and
+  severities Argus does not know, do not raise the chip. Severity is read in Turkish or
+  English (`kritik`/`critical`, `yüksek`/`high`, `orta`/`medium`, `düşük`/`low`).
+- **Tab name:** `ARGUS_INTEL_TITLE` renames the tab on this machine (up to 16 characters,
+  cleaned like any outside text), for example `ARGUS_INTEL_TITLE=Ops argus`.
+- **Off switch:** `argus --no-intel` never runs the command. `argus snapshot` leaves the
+  summary out unless you add `argus snapshot --intel` (one fetch, then printed; with
+  `--remote-intel` remote summaries count too). Remote machines send theirs only with
+  `--remote-intel` (section 4).
+
 ## 4. Watching remote machines over SSH (optional)
 
 Argus reuses your own `ssh`, so everything in `~/.ssh/config` works (aliases, keys,
@@ -441,6 +486,13 @@ jump hosts, ports).
    Remote machines do not send their `tasks/todo.md` items unless you start Argus with
    `--remote-todos` (the titles would cross the network; it also applies to hosts added
    with `:connect`).
+
+   Remote machines do not send their intel summary unless you start Argus with
+   `--remote-intel` (its text would cross the network; it also applies to hosts added with
+   `:connect`). The remote collector then fetches it as described in "Intel summary" and
+   sends each new summary once; Argus keeps the last one it received and cleans it again by
+   the same rules. With several machines Argus shows one summary: one that has data first,
+   then the newest, and on a tie this machine's.
 
    Remote machines send their Claude account (organization, plan, masked email); start
    Argus with `--no-account` to leave it out (the remote collector then does not read it).
@@ -519,6 +571,15 @@ running inside their lead's process) were hidden after 5 quiet minutes. Update t
 meanwhile press `f` to show them, or `H` to see what Argus considered finished. Background
 subagents ("Async agent launched successfully") were also marked finished the moment they
 started. v0.1.6 says when sessions are hidden instead of "No recent Claude Code sessions".
+
+**The Intel view says "No intel data"** — the reason follows the message. `orchestra` not
+found: install the orchestrator or point `ARGUS_INTEL_CMD` at it with an absolute path
+(`export ARGUS_INTEL_CMD=/opt/tools/orchestra`; on Windows
+`setx ARGUS_INTEL_CMD C:\tools\orchestra.cmd`), then restart Argus. `cmd-invalid`: the
+variable is not an absolute path to an existing file. `timeout`, `exit`, `bad-json`: run
+`orchestra intel summary --json` yourself and check that it prints JSON within 5 seconds.
+`version`: the orchestrator writes a summary version this Argus does not read; update Argus.
+`too-large`: the summary is over 256 KiB. With `--no-intel` the view says that intel is off.
 
 **`T` (or `H`) acts like `t` on Windows** — Some terminals send Shift+letter as the lowercase
 letter plus Shift, so `T` cycled the team filter instead of opening Teams. Fixed in v0.1.6;

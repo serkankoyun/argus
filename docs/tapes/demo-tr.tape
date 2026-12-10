@@ -68,6 +68,9 @@ Sleep 1s
 Type "b"
 Sleep 3s
 Screenshot docs/media/queue-tr.png
+Type "i"
+Sleep 3s
+Screenshot docs/media/intel-tr.png
 Type "1"
 Sleep 2s
 Hide

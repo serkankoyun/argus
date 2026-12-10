@@ -9,6 +9,7 @@ use ratatui::Frame;
 use super::common::*;
 use crate::app::App;
 use crate::model::{AgentState, Host};
+use crate::source::intel;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let rows = app.full.hosts.len() as u16 + 3;
@@ -161,9 +162,65 @@ fn draw_hosts(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
+/// Most critical intel alarms listed in Fleet before `+n more`.
+const MAX_INTEL_ALERTS: usize = 3;
+
+/// Fleet lines for the intel summary: a broken audit ledger, then the
+/// critical alarms of the last 24 hours (at most [`MAX_INTEL_ALERTS`]).
+fn intel_alerts(app: &App) -> Vec<Line<'static>> {
+    let i = &app.i18n;
+    let Some(feed) = app.full.intel.as_ref() else {
+        return vec![];
+    };
+    let Some(data) = feed.data.as_ref() else {
+        return vec![];
+    };
+    let host = Span::styled(
+        format!("{:<9}", trunc(&feed.host, 8)),
+        Style::new().fg(CYAN),
+    );
+    let mut lines = Vec::new();
+    if intel::ledger_broken(data) {
+        lines.push(Line::from(vec![
+            Span::styled("         ✗ ", Style::new().fg(RED)),
+            host.clone(),
+            Span::styled(i.t("alert-intel-ledger"), Style::new().fg(RED)),
+        ]));
+    }
+    let critical = intel::critical_alarms(data, app.now);
+    for a in critical.iter().take(MAX_INTEL_ALERTS) {
+        let rule = if a.rule.is_empty() {
+            "—"
+        } else {
+            a.rule.as_str()
+        };
+        let mut text = i.t_args("alert-intel-critical", &[("rule", rule)]);
+        if !a.project.is_empty() {
+            text.push_str(&format!(" · {}", a.project));
+        }
+        lines.push(Line::from(vec![
+            Span::styled(format!("{} ", clock(a.at)), Style::new().fg(DIM)),
+            Span::styled("✗ ", Style::new().fg(RED)),
+            host.clone(),
+            Span::styled(text, Style::new().fg(RED)),
+        ]));
+    }
+    if critical.len() > MAX_INTEL_ALERTS {
+        let more = (critical.len() - MAX_INTEL_ALERTS).to_string();
+        lines.push(Line::styled(
+            format!(
+                "           {}",
+                i.t_args("alert-intel-more", &[("n", more.as_str())])
+            ),
+            Style::new().fg(RED),
+        ));
+    }
+    lines
+}
+
 fn draw_alerts(frame: &mut Frame, area: Rect, app: &App) {
     let i = &app.i18n;
-    let mut lines = Vec::new();
+    let mut lines = intel_alerts(app);
     for a in &app.snapshot.agents {
         let item = match a.state {
             AgentState::Waiting => Some((
