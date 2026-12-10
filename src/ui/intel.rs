@@ -800,7 +800,7 @@ mod tests {
         a.input = Some(":view intel".into());
         press(&mut a, KeyCode::Enter);
         assert_eq!(a.view, View::Intel);
-        // F12 stays History; Tab visits all 14 views and comes back.
+        // F12 stays History; Tab visits all 15 views and comes back.
         press(&mut a, KeyCode::F(12));
         assert_eq!(a.view, View::History);
         a.view = View::Overview;
@@ -809,12 +809,12 @@ mod tests {
             press(&mut a, KeyCode::Tab);
             seen.push(a.view);
         }
-        assert_eq!(seen.len(), 14);
+        assert_eq!(seen.len(), 15);
         assert_eq!(seen[12], View::Intel);
         assert_eq!(a.view, View::Overview);
         for w in [40u16, 80, 120] {
             let titles = super::super::tab_titles(&a, w);
-            assert_eq!(titles.len(), 14);
+            assert_eq!(titles.len(), 15);
             assert!(
                 super::super::tabs_width(&titles) <= w as usize || w < 60,
                 "{w}"

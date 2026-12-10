@@ -77,6 +77,10 @@ impl Source for MultiSource {
             // Merged by hand: `..Default` above would silently drop new fields.
             out.todos.extend(snap.todos);
             intel.extend(snap.intel);
+            // The first host with its own, non-empty loop definition wins.
+            if out.delivery_loop.is_none() {
+                out.delivery_loop = snap.delivery_loop.filter(|l| !l.steps.is_empty());
+            }
         }
         out.intel = pick_intel(intel);
         // With remote hosts, hide the local machine when it has no agents of its own.

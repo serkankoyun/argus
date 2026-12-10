@@ -6,7 +6,9 @@
 //! with each stage's `id` and `agent` type) and stage files such as
 //! `analysis.md`, `dev.md`, `dev-wip.md`, `qa-2.md`. A stage file may start
 //! with a `---` front matter (`stage`, `status`, `owner`); its first lines may
-//! hold a decision (`KABUL`, `RET`, `ONAY`, `VETO`, `ACCEPT`, `REJECT`).
+//! hold a decision (`KABUL`, `RET`, `ONAY`, `VETO`, `ACCEPT`, `REJECT`; CI red:
+//! `KIRMIZI`, `RED`, `FAIL` only after a label such as `Karar:` or as a front
+//! matter `decision`; code blocks and table rows are skipped).
 //! Everything is optional and read leniently: files are often left `pending`
 //! while the work goes on, so live agents whose description names the run
 //! (`<name> · R-20261114-1720-slug · <task>`) fill in what files do not say.
@@ -16,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::Value;
+
+use crate::delivery::DeliveryLoop;
 
 use crate::model::{
     run_id_in, Agent, AgentState, Millis, Run, RunStage, Snapshot, StageStatus, STAGES,
@@ -44,6 +48,8 @@ pub struct RunDir {
     pub planned: Vec<(String, String)>,
     pub files: Vec<StageFile>,
     pub modified: Millis,
+    /// The `delivery` block of `run.json` (`docs/DELIVERY.md`).
+    pub delivery: Option<crate::delivery::RunDelivery>,
 }
 
 /// Reads run folders, re-reading only files that changed.
@@ -51,6 +57,7 @@ pub struct RunDir {
 pub struct RunReader {
     cache: HashMap<PathBuf, (SystemTime, Option<StageFile>)>,
     runs_json: HashMap<PathBuf, (SystemTime, RunDir)>,
+    loops: HashMap<PathBuf, (SystemTime, Option<DeliveryLoop>)>,
 }
 
 fn millis(t: SystemTime) -> Millis {
@@ -115,13 +122,24 @@ pub fn stage_of_type(kind: &str) -> Option<&'static str> {
 }
 
 const ACCEPT: [&str; 4] = ["KABUL", "ONAY", "ACCEPT", "APPROVE"];
+/// Review rejections; they also count alone on a line (`RET`).
 const REJECT: [&str; 3] = ["RET", "VETO", "REJECT"];
+/// A red CI. These are ordinary words in prose, headings and tables, so they
+/// count only after a label (`Karar:`, `Sonuç:`, `Decision:`) or as a front
+/// matter decision.
+const CI_RED: [&str; 3] = ["KIRMIZI", "RED", "FAIL"];
 
 /// A review decision on a line: `Karar: KABUL`, `**Karar: KOŞULLU ONAY.**`,
 /// `Decision: REJECT`, or the word alone (`RET`). Headings that merely start
 /// with a word (`## RET — kapanacaklar`) and templates naming both outcomes
 /// (`## Karar: KABUL / RET`) are not decisions.
 fn decision_in(line: &str) -> Option<String> {
+    decision_of(line, false)
+}
+
+/// `labelled` is true for a value that already sits under a label, such as
+/// a front matter `decision:`.
+fn decision_of(line: &str, labelled_value: bool) -> Option<String> {
     let t = line
         .trim()
         .trim_start_matches(['#', '*', '>', '-', ' '])
@@ -140,13 +158,14 @@ fn decision_in(line: &str) -> Option<String> {
         Some(r) => r.trim_start_matches(['*', ' ']),
         None => t,
     };
+    let labelled = labelled.is_some() || labelled_value;
     let words: Vec<String> = rest
         .split(|c: char| !(c.is_alphabetic()))
         .filter(|w| !w.is_empty())
         .map(str::to_string)
         .collect();
     let is_accept = |w: &str| ACCEPT.contains(&w);
-    let is_reject = |w: &str| REJECT.contains(&w);
+    let is_reject = |w: &str| REJECT.contains(&w) || (labelled && CI_RED.contains(&w));
     let (conditional, first) = match words.first().map(String::as_str) {
         Some("KOŞULLU") | Some("CONDITIONAL") => (true, words.get(1)?.as_str()),
         Some(w) => (false, w),
@@ -155,7 +174,7 @@ fn decision_in(line: &str) -> Option<String> {
     if !(is_accept(first) || is_reject(first)) {
         return None;
     }
-    if labelled.is_none() && words.len() > 1 + usize::from(conditional) {
+    if !labelled && words.len() > 1 + usize::from(conditional) {
         return None;
     }
     // A template that names both outcomes.
@@ -171,7 +190,7 @@ fn decision_in(line: &str) -> Option<String> {
 }
 
 pub fn is_rejection(decision: &str) -> bool {
-    REJECT.contains(&decision)
+    REJECT.contains(&decision) || CI_RED.contains(&decision)
 }
 
 /// Parses a stage file: front matter, then a decision in the first lines.
@@ -190,7 +209,7 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
                         "stage" => f.stage = v,
                         "status" => f.status = v.to_ascii_lowercase(),
                         "decision" | "karar" | "verdict" => {
-                            f.decision = decision_in(&v).unwrap_or_default()
+                            f.decision = decision_of(&v, true).unwrap_or_default()
                         }
                         _ => {}
                     }
@@ -206,7 +225,7 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
         f.decision.clear();
         return Some(f);
     }
-    let found: Vec<String> = body.lines().filter_map(decision_in).collect();
+    let found = body_decisions(body);
     f.rejections = found.iter().filter(|d| is_rejection(d)).count() as u32;
     if let Some(last) = found.last() {
         f.decision = last.clone();
@@ -215,6 +234,24 @@ pub fn parse_stage_file(name: &str, text: &str, modified: Millis) -> Option<Stag
         f.rejections = 1;
     }
     Some(f)
+}
+
+/// Decisions in a stage file body, in order. Code blocks and table rows hold
+/// examples and per-step results, not the stage's decision.
+fn body_decisions(body: &str) -> Vec<String> {
+    let mut fence: Option<&str> = None;
+    let mut found = Vec::new();
+    for line in body.lines() {
+        let t = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+        match (fence, marker) {
+            (None, Some(m)) => fence = Some(m),
+            (Some(f), Some(m)) if f == m => fence = None,
+            (None, None) if !t.starts_with('|') => found.extend(decision_in(line)),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn parse_run_json(text: &str, dir_name: &str) -> RunDir {
@@ -252,11 +289,36 @@ fn parse_run_json(text: &str, dir_name: &str) -> RunDir {
         goal: s(&["goal", "title", "summary"]),
         created,
         planned,
+        delivery: v.get("delivery").and_then(crate::delivery::parse_delivery),
         ..RunDir::default()
     }
 }
 
 impl RunReader {
+    /// The first valid `delivery-loop.json` in the `runs/` folders, re-read
+    /// only when it changes.
+    pub fn read_loop(&mut self, dirs: &[PathBuf]) -> Option<DeliveryLoop> {
+        for runs in dirs {
+            let path = runs.join("delivery-loop.json");
+            let Some(t) = std::fs::metadata(&path).and_then(|m| m.modified()).ok() else {
+                continue;
+            };
+            let parsed = match self.loops.get(&path) {
+                Some((at, l)) if *at == t => l.clone(),
+                _ => {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let l = crate::delivery::parse_loop(&text);
+                    self.loops.insert(path.clone(), (t, l.clone()));
+                    l
+                }
+            };
+            if parsed.is_some() {
+                return parsed;
+            }
+        }
+        None
+    }
+
     pub fn read(&mut self, dirs: &[PathBuf], now: Millis) -> Vec<RunDir> {
         let mut out = Vec::new();
         for runs in dirs {
@@ -516,6 +578,7 @@ fn build_run(d: RunDir, snap: &Snapshot, host: &str) -> Run {
         updated,
         stages,
         lead: lead.map(|l| l.name.clone()),
+        delivery: d.delivery,
     }
 }
 
@@ -574,6 +637,86 @@ mod tests {
         )
         .unwrap();
         assert_eq!((f.decision.as_str(), f.rejections), ("KABUL", 1));
+        // ci.md: a red pipeline rejects like a review.
+        let f = parse_stage_file(
+            "ci.md",
+            "---\nstage: ci\nstatus: done\n---\n\nKarar: KIRMIZI\n",
+            1,
+        )
+        .unwrap();
+        assert_eq!((f.decision.as_str(), f.rejections), ("KIRMIZI", 1));
+        assert_eq!(decision_in("Sonuç: FAIL"), Some("FAIL".into()));
+        assert_eq!(decision_in("Red flags found in the log"), None);
+        assert_eq!(decision_in("Decision: RED"), Some("RED".into()));
+    }
+
+    #[test]
+    fn ci_red_words_need_a_label() {
+        // A red word only counts on a labelled line, never as a heading,
+        // a bare line, a table cell or inside a code block.
+        for body in [
+            "## RED
+",
+            "FAIL
+",
+            "**KIRMIZI**
+",
+            "| Step | Result |
+|---|---|
+| lint | RED |
+",
+            "| FAIL |
+",
+            "```
+FAIL
+Karar: RET
+```
+",
+            "~~~
+RED
+~~~
+",
+        ] {
+            let f = parse_stage_file(
+                "ci.md",
+                &format!(
+                    "---
+stage: ci
+status: done
+---
+{body}"
+                ),
+                1,
+            )
+            .unwrap();
+            assert_eq!((f.decision.as_str(), f.rejections), ("", 0), "{body:?}");
+        }
+        let f = parse_stage_file(
+            "ci.md",
+            "---
+stage: ci
+status: done
+decision: FAIL
+---
+",
+            1,
+        )
+        .unwrap();
+        assert_eq!((f.decision.as_str(), f.rejections), ("FAIL", 1));
+        let f = parse_stage_file(
+            "ci.md",
+            "---
+stage: ci
+status: done
+---
+Sonuç: RED
+",
+            1,
+        )
+        .unwrap();
+        assert_eq!((f.decision.as_str(), f.rejections), ("RED", 1));
+        // Review rejections keep their bare form.
+        assert_eq!(decision_in("RET"), Some("RET".into()));
         // security.md: conditional approval.
         assert_eq!(
             decision_in("**Karar: KOŞULLU ONAY.** Kod kendi içinde sağlam. OTP, oturum").as_deref(),
@@ -596,6 +739,38 @@ mod tests {
         );
         assert_eq!(r.id, "R-20261112-surum-gecmisi");
         assert!(r.planned.is_empty());
+    }
+
+    #[test]
+    fn delivery_block_and_loop_file() {
+        let d = parse_run_json(
+            r#"{"id":"R-20261201-1030-x","delivery":{"step":"gate-accept","round":2,
+                "gates":[{"step":"gate-develop","decision":"approved","by":"someone"}]}}"#,
+            "x",
+        );
+        let del = d.delivery.clone().unwrap();
+        assert_eq!(
+            (del.step.as_str(), del.round, del.gates.len()),
+            ("gate-accept", 2, 1)
+        );
+        let runs = build_runs(vec![d], &Snapshot::default(), "box", 0);
+        assert_eq!(runs[0].delivery, Some(del));
+        // A broken file in the first folder, a valid one in the second.
+        let root = std::env::temp_dir().join(format!("argus-loop-{}", std::process::id()));
+        let (a, b) = (root.join("a/runs"), root.join("b/runs"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("delivery-loop.json"), "{ nope").unwrap();
+        std::fs::write(
+            b.join("delivery-loop.json"),
+            r#"{"version":1,"title":"T","steps":[{"id":"only","label":"Only"}]}"#,
+        )
+        .unwrap();
+        let mut reader = RunReader::default();
+        let lp = reader.read_loop(&[a.clone(), b.clone()]).unwrap();
+        assert_eq!(lp.title, "T");
+        assert!(reader.read_loop(&[a]).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn agent(id: &str, name: &str, kind: &str, parent: Option<&str>, state: AgentState) -> Agent {

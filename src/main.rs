@@ -5,6 +5,8 @@
 #![allow(dead_code)]
 
 mod app;
+mod consult;
+mod delivery;
 mod i18n;
 mod model;
 mod queue;

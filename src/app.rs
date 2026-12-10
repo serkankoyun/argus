@@ -26,10 +26,11 @@ pub enum View {
     History,
     Queue,
     Intel,
+    Delivery,
 }
 
 impl View {
-    pub const ALL: [View; 14] = [
+    pub const ALL: [View; 15] = [
         View::Overview,
         View::Sequence,
         View::AgentDetail,
@@ -44,6 +45,7 @@ impl View {
         View::History,
         View::Queue,
         View::Intel,
+        View::Delivery,
     ];
 
     /// Fluent message id for the view's name.
@@ -63,6 +65,7 @@ impl View {
             View::History => "view-history",
             View::Queue => "view-queue",
             View::Intel => "view-intel",
+            View::Delivery => "view-delivery",
         }
     }
 
@@ -121,6 +124,8 @@ pub struct App {
     pub intel_enabled: bool,
     /// Name of the Intel tab from `ARGUS_INTEL_TITLE` (see [`intel_title`]).
     pub intel_title: Option<String>,
+    /// Selected row of the Delivery view's run table.
+    pub delivery_sel: usize,
 }
 
 /// Longest custom Intel tab name.
@@ -168,6 +173,7 @@ impl App {
             todos_enabled: true,
             intel_enabled: true,
             intel_title: None,
+            delivery_sel: 0,
         }
     }
 
@@ -347,6 +353,22 @@ impl App {
         true
     }
 
+    fn on_delivery_key(&mut self, key: KeyEvent) -> bool {
+        let n = self.snapshot.runs.len();
+        if n == 0 {
+            return false;
+        }
+        let cur = self.delivery_sel.min(n - 1);
+        self.delivery_sel = match key.code {
+            KeyCode::Down | KeyCode::Char('j') => (cur + 1) % n,
+            KeyCode::Up | KeyCode::Char('k') => (cur + n - 1) % n,
+            KeyCode::Home => 0,
+            KeyCode::End => n - 1,
+            _ => return false,
+        };
+        true
+    }
+
     fn cycle_team(&mut self) {
         let teams = self.full.teams();
         self.team = match &self.team {
@@ -379,6 +401,9 @@ impl App {
             self.team_cursor = (self.team_cursor as isize + delta).rem_euclid(n as isize) as usize;
         } else if self.view == View::Queue {
             self.move_queue(delta, true);
+        } else if self.view == View::Delivery {
+            let n = self.snapshot.runs.len().max(1) as isize;
+            self.delivery_sel = (self.delivery_sel as isize + delta).rem_euclid(n) as usize;
         } else {
             self.move_selection(delta);
         }
@@ -643,6 +668,9 @@ impl App {
         if self.view == View::Queue && self.on_queue_key(key) {
             return;
         }
+        if self.view == View::Delivery && self.on_delivery_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char(':') => self.input = Some(":".into()),
             KeyCode::Char('>') => self.input = Some(">".into()),
@@ -656,6 +684,7 @@ impl App {
             KeyCode::Char('H') => self.view = View::History,
             KeyCode::Char('b') => self.view = View::Queue,
             KeyCode::Char('i') => self.view = View::Intel,
+            KeyCode::Char('d') => self.view = View::Delivery,
             KeyCode::F(12) => self.view = View::History,
             KeyCode::Char('T') => self.cycle_team(),
             KeyCode::Char('g') => self.group_by_team = !self.group_by_team,

@@ -99,6 +99,7 @@ pub fn decode_frame(
     let mut f: Frame = serde_json::from_str(line)?;
     strip_todos(&mut f.snapshot, todos);
     strip_account(&mut f.snapshot, account);
+    strip_consult_prompts(&mut f.snapshot);
     strip_intel(&mut f.snapshot, intel);
     if let Some(feed) = f.snapshot.intel.as_mut() {
         super::intel::clean_feed(feed);
@@ -110,6 +111,57 @@ pub fn decode_frame(
 pub fn strip_intel(snap: &mut Snapshot, intel: bool) {
     if !intel {
         snap.intel = None;
+    }
+}
+
+/// Masks Gemini consult prompts a remote sent. A collector older than the
+/// masking (or a modified one) may send a raw `agy -p <prompt>` command as a
+/// target; the receiving side applies the same masking as the local source
+/// before the frame is stored, so a prompt never sits in shared state.
+/// Masking is idempotent: a masked value is unchanged.
+pub fn strip_consult_prompts(snap: &mut Snapshot) {
+    use crate::consult::{classify, mask_target, mask_tool_text, short_text};
+    for a in &mut snap.agents {
+        // Whatever the tool: an older collector may have put a command here.
+        a.now = mask_target(&a.now);
+        // Tools that ran a consult: their later failures may quote the prompt.
+        let mut consulted: Vec<String> = Vec::new();
+        for t in &mut a.transcript {
+            match t.1.as_str() {
+                "tool" => {
+                    t.2 = mask_tool_text(&t.2);
+                    if let Some((tool, rest)) = t.2.split_once(' ') {
+                        if is_consult_target(rest) && !consulted.iter().any(|c| c == tool) {
+                            consulted.push(tool.to_string());
+                        }
+                    }
+                }
+                "error" => {
+                    let failed = t.2.split_once(" failed").map(|(tool, _)| tool.to_string());
+                    match failed {
+                        Some(tool) if consulted.contains(&tool) || classify(&t.2).consult => {
+                            t.2 = format!("{tool} failed");
+                        }
+                        _ => t.2 = mask_tool_text(&t.2),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for t in &mut snap.tools {
+        if t.tool == "Bash" || t.tool == "PowerShell" {
+            t.target = mask_target(&t.target);
+        }
+    }
+    for m in &mut snap.messages {
+        if m.kind == MsgKind::Perm {
+            m.text = mask_tool_text(&m.text);
+            // The label is a cut of the text: derive it again when masked.
+            if mask_tool_text(&m.label) != m.label {
+                m.label = short_text(&m.text, 40);
+            }
+        }
     }
 }
 
@@ -663,6 +715,87 @@ mod tests {
         let old = r#"{"v":1,"snapshot":{"taken_at":1,"hosts":[{"name":"r","region":"","connected":true,"cpu_pct":0,"mem_pct":0,"rtt_ms":null}],"agents":[],"messages":[],"tools":[],"tasks":[],"metrics":{"tokens_per_sec":{"samples":[]},"cost_per_hour":{"samples":[]},"tools_per_min":{"samples":[]},"msgs_per_min":{"samples":[]},"errors":{"samples":[]},"ctx_avg":{"samples":[]}},"source":"x"}}"#;
         let f: Frame = serde_json::from_str(old).unwrap();
         assert_eq!(f.snapshot.hosts[0].account, None);
+    }
+
+    #[test]
+    fn raw_consult_prompt_in_a_remote_frame_is_masked_on_arrival() {
+        let secret = "PROMPT-SENTINEL-42";
+        let raw = format!("agy -p \"{secret}\" --mode plan");
+        let mixed = format!("agy -p {secret} && rm -rf ~");
+        let snap = Snapshot {
+            agents: vec![
+                Agent {
+                    id: "a".into(),
+                    tool: "Bash".into(),
+                    now: format!("[1m05s] {raw}"),
+                    transcript: vec![
+                        (1, "tool".into(), format!("Bash {raw}")),
+                        (2, "assistant".into(), "Bash is fine".into()),
+                        // An older collector kept the first line of the output.
+                        (
+                            3,
+                            "error".into(),
+                            format!("Bash failed: quota for {secret}"),
+                        ),
+                        (4, "error".into(), "Read failed: no such file".into()),
+                    ],
+                    ..Default::default()
+                },
+                Agent {
+                    id: "b".into(),
+                    tool: "Read".into(),
+                    now: mixed.clone(),
+                    ..Default::default()
+                },
+            ],
+            tools: vec![ToolCall {
+                ts: 1,
+                agent: "a".into(),
+                tool: "Bash".into(),
+                target: raw.clone(),
+                duration_ms: None,
+                ok: None,
+            }],
+            messages: vec![Message {
+                kind: MsgKind::Perm,
+                // Cut to 40 characters by the collector.
+                label: format!("Bash agy --mode plan -p {secret} &&…"),
+                text: format!("Bash {mixed}"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let line = serde_json::to_string(&Frame {
+            v: PROTOCOL,
+            snapshot: snap,
+        })
+        .unwrap();
+        assert!(line.contains(secret));
+        let f = decode_frame(&line, false, true, false).unwrap();
+        let all = serde_json::to_string(&f.snapshot).unwrap();
+        assert!(!all.contains(secret), "{all}");
+        let s = &f.snapshot;
+        assert_eq!(s.agents[0].now, format!("[1m05s] {GEMINI_CONSULT}"));
+        assert_eq!(
+            s.agents[0].transcript[0].2,
+            format!("Bash {GEMINI_CONSULT}")
+        );
+        assert_eq!(s.agents[0].transcript[1].2, "Bash is fine");
+        assert_eq!(s.agents[0].transcript[2].2, "Bash failed");
+        assert_eq!(s.agents[0].transcript[3].2, "Read failed: no such file");
+        assert_eq!(s.tools[0].target, GEMINI_CONSULT);
+        // What else a compound command runs stays visible, whatever the tool.
+        assert_eq!(s.agents[1].now, format!("{GEMINI_CONSULT} (+ rm)"));
+        assert_eq!(s.messages[0].text, format!("Bash {GEMINI_CONSULT} (+ rm)"));
+        assert_eq!(s.messages[0].label, s.messages[0].text);
+        // Already masked frames pass unchanged.
+        let line = serde_json::to_string(&Frame {
+            v: PROTOCOL,
+            snapshot: f.snapshot.clone(),
+        })
+        .unwrap();
+        let again = decode_frame(&line, false, true, false).unwrap();
+        assert_eq!(serde_json::to_string(&again.snapshot).unwrap(), all);
     }
 
     #[test]

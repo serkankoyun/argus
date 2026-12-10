@@ -286,6 +286,11 @@ act-build = building
 act-install = installing packages
 act-wait = waiting
 act-inspect = looking through files
+act-gemini = Consulting Gemini
+gemini-running = { $n } consult(s) running
+gemini-usage = tokens ? · cost ?
+gemini-compound = (+ compound command)
+gemini-unclear = (+ compound command — full text in Claude approval screen)
 warn-teams-file = teams_file { $arg } does not exist: team codes and names from it are not used
 warn-intel = Intel summary failed ({ $arg }); see Troubleshooting
 teams-idle = finished teams
@@ -389,3 +394,42 @@ header-intel-critical = { $n } critical
 alert-intel-critical = intel: { $rule } critical
 alert-intel-ledger = intel: audit ledger broken
 alert-intel-more = +{ $n } more critical intel alarms
+
+# Delivery view (d)
+view-delivery = Delivery
+delivery-title = Delivery loop
+delivery-gate = human gate { $n }
+delivery-not-connected = not connected
+delivery-runs = { $n } { $n ->
+    [one] run
+   *[other] runs
+}
+delivery-loops = Loops back
+delivery-runs-pane = Runs on the loop  (~ placed by stage files)
+delivery-no-runs = No runs yet. Runs are folders runs/<run-id>/ next to the sessions.
+delivery-col-run = Run
+delivery-col-step = Step
+delivery-col-round = Rnd
+delivery-col-gates = Gates
+delivery-col-age = Age
+delivery-col-goal = Goal
+key-delivery-move = choose run
+delivery-step-intake = Request / bug
+delivery-step-triage = Triage, personal data scan
+delivery-step-gate-develop = Take into development
+delivery-step-queue = Development queue
+delivery-step-analysis = Analysis
+delivery-step-plan = Plan (+ threat model)
+delivery-step-dev = Development
+delivery-step-test = Independent test
+delivery-step-review = QA + security (veto)
+delivery-step-ci = CI scans
+delivery-step-deploy-test = Test / UAT deploy
+delivery-step-awaiting-acceptance = Awaiting acceptance test
+delivery-step-gate-accept = Acceptance test
+delivery-step-ready = Ready for production
+delivery-step-gate-release = Production approval
+delivery-step-live = Live, request closed
+delivery-loop-review = QA or security reject
+delivery-loop-ci = CI red
+delivery-loop-gate-accept = acceptance rejected, next round

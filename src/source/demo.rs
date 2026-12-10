@@ -529,6 +529,10 @@ impl Source for DemoSource {
             t.host = "prod-1".into();
         }
         snap.runs = demo_runs(now);
+        snap.runs.extend(demo_delivery_runs(now));
+        // As if read from runs/delivery-loop.json (built-in ids keep their
+        // translated labels).
+        snap.delivery_loop = crate::delivery::parse_loop(DEMO_LOOP);
         snap.todos = demo_todos(now);
         snap.intel = Some(demo_intel(now, self.lang));
 
@@ -839,6 +843,7 @@ fn demo_runs(now: Millis) -> Vec<Run> {
         created: now - age * min,
         updated: now - st.iter().map(|s| s.3).min().unwrap_or(0) * min,
         lead: lead.map(Into::into),
+        delivery: None,
         stages: STAGES
             .iter()
             .zip(st)
@@ -928,6 +933,102 @@ fn demo_runs(now: Millis) -> Vec<Run> {
                 (Done, "", "", 790, 0),
                 (Done, "", "", 780, 0),
             ],
+        ),
+    ]
+}
+
+/// A `runs/delivery-loop.json` an orchestrator might write.
+const DEMO_LOOP: &str = r#"{
+  "version": 1,
+  "steps": [
+    { "id": "intake", "kind": "intake" },
+    { "id": "triage", "kind": "auto" },
+    { "id": "gate-develop", "kind": "gate", "gate": 1 },
+    { "id": "queue", "kind": "auto" },
+    { "id": "analysis", "kind": "agent", "stages": ["analysis"] },
+    { "id": "plan", "kind": "agent", "stages": ["plan"] },
+    { "id": "dev", "kind": "agent", "stages": ["dev"] },
+    { "id": "test", "kind": "agent", "stages": ["test"] },
+    { "id": "review", "kind": "agent", "stages": ["qa", "security"] },
+    { "id": "ci", "kind": "agent", "stages": ["ci"] },
+    { "id": "deploy-test", "kind": "auto" },
+    { "id": "awaiting-acceptance", "kind": "auto" },
+    { "id": "gate-accept", "kind": "gate", "gate": 2 },
+    { "id": "ready", "kind": "auto", "stages": ["merge"] },
+    { "id": "gate-release", "kind": "gate", "gate": 3 },
+    { "id": "live", "kind": "done" }
+  ],
+  "loops": [
+    { "from": "review", "to": "dev" },
+    { "from": "ci", "to": "dev" },
+    { "from": "gate-accept", "to": "queue" }
+  ]
+}"#;
+
+/// Runs whose `run.json` carries a `delivery` block: past the agents, at the
+/// human gates.
+fn demo_delivery_runs(now: Millis) -> Vec<Run> {
+    use crate::delivery::{GateDecision, GateRecord, RunDelivery};
+    let min = 60_000;
+    let gate = |step: &str, decision, ago: i64| GateRecord {
+        step: step.into(),
+        decision,
+        at: Some(now - ago * min),
+    };
+    let done_run = |id: &str, goal: &str, team: &str, age: i64, d: RunDelivery| Run {
+        id: id.into(),
+        goal: goal.into(),
+        team: Some(team.into()),
+        host: "prod-1".into(),
+        created: now - age * min,
+        updated: now - (age / 4) * min,
+        lead: None,
+        stages: STAGES
+            .iter()
+            .map(|k| RunStage {
+                key: k.to_string(),
+                status: if *k == "merge" {
+                    StageStatus::Pending
+                } else {
+                    StageStatus::Done
+                },
+                since: now - (age / 2) * min,
+                rounds: 1,
+                agent: format!("orchestra-{}", demo_role(k)),
+                ..RunStage::default()
+            })
+            .collect(),
+        delivery: Some(d),
+    };
+    vec![
+        done_run(
+            "R-20261113-1400-billing-export-csv",
+            "billing: CSV export of monthly invoices",
+            "billing",
+            1300,
+            RunDelivery {
+                step: "gate-accept".into(),
+                round: 2,
+                gates: vec![
+                    gate("gate-develop", GateDecision::Approved, 1290),
+                    gate("gate-accept", GateDecision::Rejected, 600),
+                    gate("gate-accept", GateDecision::Waiting, 40),
+                ],
+            },
+        ),
+        done_run(
+            "R-20261112-0930-search-filters",
+            "search: saved filters on the results page",
+            "search",
+            2600,
+            RunDelivery {
+                step: "gate-release".into(),
+                round: 1,
+                gates: vec![
+                    gate("gate-develop", GateDecision::Approved, 2590),
+                    gate("gate-accept", GateDecision::Approved, 300),
+                ],
+            },
         ),
     ]
 }

@@ -9,6 +9,8 @@ screens in tmux, compare with the coordinator, then ship).
   The maintainer talks to Claude in Turkish; the app UI is multilingual.
 - Every user-visible string goes through `I18n` (`locales/*.ftl`). Add each new key to
   **all** locale files — `cargo test` fails otherwise.
+  A count that selects a plural form (`[one]` / `*[other]`) goes through `I18n::t_count`,
+  which passes a number; `t_args` passes text and always picks `other`.
 - Argus must always work **standalone on the local machine** with no hub, SSH or network.
   Remote hosts are an optional extra.
 - The collector must parse leniently: unknown fields are ignored, missing ones degrade.
@@ -94,11 +96,12 @@ The maintainer opted in to automatic releases (Nov 14, 2026):
 - `src/source/` — data sources: `claude.rs` (live `~/.claude` collector), `demo.rs`
   (scripted simulation), `system.rs` (host metrics, running `claude` processes), `pricing.rs`,
   `events.rs` (lifecycle events), `hook.rs` (`argus hook`), `groups.rs` (team rules),
-  `runs.rs` (orchestrator runs), `todos.rs` (`tasks/todo.md` for the Backlog),
+  `runs.rs` (orchestrator runs, `delivery-loop.json`), `todos.rs` (`tasks/todo.md` for the Backlog),
   `intel.rs` (the orchestrator's `intel summary --json`), `text.rs` (shared guards for outside
   text: `safe_text`, `cut`, `valid_id` — use them, do not write another copy)
 - `src/model.rs` — `Snapshot`, `Agent`, `Message`, `ToolCall`, `Task`, `Host`, `Metrics`,
   `IntelFeed`/`Intel`, `Severity` (`Severity::parse` is the only reader of severity text)
 - `src/queue.rs` — the Backlog model (`queue::build(&Snapshot)`, pure, no ratatui)
+- `src/delivery.rs` — the delivery loop (`docs/DELIVERY.md`): parsing, built-in loop, run placement (pure)
 - `src/app.rs` — state, views, keys; `src/ui/` — one module per view (`ui/intel.rs` is the
   Intel view; custom-drawn with `put`/`putn`)

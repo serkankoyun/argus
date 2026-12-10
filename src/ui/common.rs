@@ -8,7 +8,7 @@ use ratatui::widgets::Block;
 
 use crate::app::App;
 use crate::i18n::I18n;
-use crate::model::{Account, Agent, AgentState, Millis, MsgKind, Series};
+use crate::model::{Account, Agent, AgentState, Millis, MsgKind, Series, GEMINI, GEMINI_CONSULT};
 
 pub const ACCENT: Color = Color::Rgb(88, 166, 255);
 pub const DIM: Color = Color::Rgb(139, 148, 158);
@@ -180,6 +180,8 @@ pub fn sparkline(series: &Series, width: usize) -> String {
 pub fn name(app: &App, id: &str) -> String {
     if id == crate::model::YOU {
         app.i18n.t("you")
+    } else if id == GEMINI {
+        "Gemini".to_string()
     } else {
         let n = app.full.name_of(id);
         if n != id {
@@ -214,7 +216,11 @@ pub fn now_text(app: &App, a: &Agent) -> String {
         AgentState::Working => i.t("now-thinking"),
         AgentState::Waiting if target.starts_with("[bg ") => {
             let cmd = target.split_once("] ").map_or(target, |(_, c)| c);
-            i.t_args("now-background", &[("what", cmd)])
+            let cmd = match cmd.strip_prefix(GEMINI_CONSULT) {
+                Some(rest) => format!("{}{}", i.t("act-gemini"), consult_rest(app, rest)),
+                None => cmd.to_string(),
+            };
+            i.t_args("now-background", &[("what", cmd.as_str())])
         }
         AgentState::Waiting if target.starts_with("[wait ") => {
             let who = target.split_once("] ").map_or(target, |(_, c)| c);
@@ -303,6 +309,13 @@ pub fn account_text(i18n: &I18n, acc: Option<&Account>, width: usize, with_email
 /// What a tool call does, in plain words: "Bash · running tests",
 /// "Edit · SetupWizardPage.tsx", "Agent → new tester". The raw command stays in
 /// the agent detail view.
+/// The summary after [`GEMINI_CONSULT`] in a consult target, in the UI
+/// language (the stored text is fixed English).
+pub fn consult_rest(app: &App, rest: &str) -> String {
+    rest.replace(crate::consult::UNCLEAR, &app.i18n.t("gemini-unclear"))
+        .replace(crate::consult::COMPOUND, &app.i18n.t("gemini-compound"))
+}
+
 pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
     let i = &app.i18n;
     let base = |p: &str| {
@@ -317,6 +330,16 @@ pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
         Some((m, rest)) => (format!("[{m}] "), rest),
         None => (String::new(), target),
     };
+    if let Some(rest) = target.strip_prefix(GEMINI_CONSULT) {
+        // Only a running consult carries its time; a finished one is history.
+        // What else the command runs (and its warnings) stays visible.
+        let rest = consult_rest(app, rest);
+        return if mark.is_empty() {
+            format!("{tool} · Gemini{rest}")
+        } else {
+            format!("{mark}{}{rest}", i.t("act-gemini"))
+        };
+    }
     let what = match tool {
         "Bash" => {
             // The command after any "cd ... &&" and environment assignments.
@@ -358,6 +381,31 @@ pub fn plain_activity(app: &App, tool: &str, target: &str) -> String {
     format!("{mark}{tool} · {what}")
         .trim_end_matches(" · ")
         .to_string()
+}
+
+/// The Gemini node of the graph views: how many consults run now. Gemini's
+/// tokens and cost are unknown, so they show as `?` and are never estimated.
+pub fn gemini_lines(app: &App) -> Vec<ratatui::text::Line<'static>> {
+    use ratatui::text::Line;
+    let running = app
+        .snapshot
+        .agents
+        .iter()
+        .filter(|a| a.consulting_gemini())
+        .count();
+    let c = if running > 0 { CYAN } else { DIM };
+    vec![
+        Line::from(vec![
+            Span::styled("◆ ", Style::new().fg(c)),
+            Span::styled("Gemini", bold().fg(FG)),
+        ]),
+        Line::styled(
+            app.i18n
+                .t_args("gemini-running", &[("n", running.to_string().as_str())]),
+            Style::new().fg(DIM),
+        ),
+        Line::styled(app.i18n.t("gemini-usage"), Style::new().fg(DIM)),
+    ]
 }
 
 #[cfg(test)]

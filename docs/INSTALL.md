@@ -185,6 +185,7 @@ Essential keys:
 | `f` | Show / hide finished agents (hidden by default) |
 | `H` | History: finished agents with duration, cost and outcome |
 | `b` | Backlog: queued and waiting work per agent, what waits on you, unassigned todo items; `↑↓` choose, `Enter` opens the owner |
+| `d` | Delivery: the delivery loop with every run placed on it; `↑↓` choose a run |
 | `↑` `↓` | Select an agent (the selection follows you across views) |
 | `Enter` | Agent detail |
 | `g` | Group Graph and Room by team instead of host |
@@ -285,6 +286,19 @@ sentence of the agent's prompt, or, for a coordinator, the latest prompt you typ
 also keeps your existing rules and only adds to them. Agents matching no code get
 `default`.
 Changes are picked up within a second; no restart needed.
+
+### Delivery loop (`d`)
+
+The Delivery view draws the longer loop around a run's agent stages: request, triage, the
+human gates (take into development, acceptance test, production approval), test deploy and
+release. Each box shows how many runs stand there; human gates are amber and titled
+`human gate N`. With no files Argus draws its built-in 16-step loop and places runs by their
+stage files (`~` marks a run placed past the agents by inference). An orchestrator can add
+`runs/delivery-loop.json` (its own loop) and a `delivery` block in `run.json` (the step, the
+round and the gate decisions); see [DELIVERY.md](DELIVERY.md). Gate records never carry who
+decided. Steps only a `delivery` block can reach show **not connected** until some run has one.
+When the boxes do not fit above the run table (an 80x24 terminal, for example), the loop
+becomes a compact numbered list in columns, so every step and the selected run stay on screen.
 
 ### Runs and stages in the Task map
 
