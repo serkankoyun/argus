@@ -2,28 +2,28 @@
 class Argus < Formula
   desc "Watch and steer Claude Code agents live from the terminal"
   homepage "https://github.com/serkankoyun/argus"
-  version "0.1.37"
+  version "0.1.38"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/serkankoyun/argus/releases/download/v0.1.37/argus-v0.1.37-aarch64-apple-darwin.tar.gz"
-      sha256 "01190ebcd0b98559b0e6cd4cad105a9e2a65ee3c9cfb5f66638c91a54236671a"
+      url "https://github.com/serkankoyun/argus/releases/download/v0.1.38/argus-v0.1.38-aarch64-apple-darwin.tar.gz"
+      sha256 "26bf521dba8c6c927462caaa5832f8e75cc73e47faa2e2588ca12e05d9189ecb"
     end
     on_intel do
-      url "https://github.com/serkankoyun/argus/releases/download/v0.1.37/argus-v0.1.37-x86_64-apple-darwin.tar.gz"
-      sha256 "7bd7416f520913d49a8b6d64622bc2e6c60788194e277dd8f45e564ef6c30d84"
+      url "https://github.com/serkankoyun/argus/releases/download/v0.1.38/argus-v0.1.38-x86_64-apple-darwin.tar.gz"
+      sha256 "927cb8af09adececebe3068c2aef3f47d9a354c62437060e504e083471b4d7ea"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/serkankoyun/argus/releases/download/v0.1.37/argus-v0.1.37-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "0b6aea758321e0c101d21d9e7f205072ef1311ee06ff8d9e9760b19d45f1b462"
+      url "https://github.com/serkankoyun/argus/releases/download/v0.1.38/argus-v0.1.38-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "fd41be14e5f9c20cb39315082724448c88147cde3d184950b78975f8669546c4"
     end
     on_intel do
-      url "https://github.com/serkankoyun/argus/releases/download/v0.1.37/argus-v0.1.37-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "9db4ec4c24f836e5cc5c503b58b1eb168d728bd08b0cd93dad6d4edce12eb47a"
+      url "https://github.com/serkankoyun/argus/releases/download/v0.1.38/argus-v0.1.38-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "62e7e850e7a9bcbb2d8b86e98af71198c9fabe81f970ae87698cf7545140b40d"
     end
   end
 
